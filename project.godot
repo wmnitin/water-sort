@@ -6,8 +6,8 @@ config_version=5
 [application]
 
 config/name="Lumina Vials"
-config/description="Portrait design preview for an original water-sort puzzle."
-run/main_scene="res://scenes/design_preview.tscn"
+config/description="Portrait water-sort puzzle. Twilight Glass."
+run/main_scene="res://scenes/game.tscn"
 config/features=PackedStringArray("4.7")
 config/icon="res://icon.svg"
 

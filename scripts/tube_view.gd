@@ -17,6 +17,59 @@ var lift := 0.0
 
 var _surface_g := 0.0
 var _geom_cache: Dictionary = {}
+var _body: ColorRect
+var _bound_key := ""
+var _bound_val := Vector2.ZERO
+var _visual_size := Vector2.ZERO
+
+
+func sync(p_layers: Array, p_complete: bool, p_selected: bool, p_patterns: bool) -> void:
+	var rebuild := _body == null or p_complete != complete or p_selected != selected or tube_size != _visual_size
+	layers = p_layers
+	patterns = p_patterns
+	if rebuild:
+		selected = p_selected
+		complete = p_complete
+		setup(p_layers, {
+			"complete": p_complete,
+			"selected": p_selected,
+			"patterns": p_patterns,
+			"size": tube_size,
+			"light": light_style,
+		})
+		_visual_size = tube_size
+		_body = _find_body()
+		_bound_key = ""
+	else:
+		_refresh_liquid()
+
+
+func _find_body() -> ColorRect:
+	for child in get_children():
+		if child is ColorRect and child.material is ShaderMaterial:
+			var mat := child.material as ShaderMaterial
+			if mat and mat.shader == SHADER:
+				return child
+	return null
+
+
+func _refresh_liquid() -> void:
+	if _body == null:
+		_body = _find_body()
+	if _body == null:
+		return
+	var g := _geom()
+	var bounds := _bounds_cached(g)
+	_apply_uniforms(_body.material, g, bounds, _gravity_local())
+
+
+func _bounds_cached(g: Dictionary) -> Vector2:
+	var key := "%.4f|%.1f|%.1f" % [rotation, tube_size.x, tube_size.y]
+	if key == _bound_key:
+		return _bound_val
+	_bound_val = _measure(g)
+	_bound_key = key
+	return _bound_val
 
 
 func setup(p_layers: Array, opts: Dictionary = {}) -> void:

@@ -53,9 +53,19 @@ float pat(vec2 p, float id) {
 		float a = smoothstep(1.4, 0.25, abs(fract(p.x / 18.0) - 0.5) * 18.0);
 		float b = smoothstep(1.4, 0.25, abs(fract(p.y / 18.0) - 0.5) * 18.0);
 		return max(a, b) * 0.85;
+	} else if (id < 7.5) {
+		float z = abs(fract(p.x / 16.0) - 0.5) * 16.0;
+		return smoothstep(1.45, 0.3, abs(fract((p.y + z) / 14.0) - 0.5) * 14.0);
+	} else if (id < 8.5) {
+		return smoothstep(2.2, 0.4, abs(fract(p.x / 14.0) - 0.5) * 14.0);
+	} else if (id < 9.5) {
+		vec2 q = abs(fract(p / 18.0) - 0.5);
+		return smoothstep(0.22, 0.08, q.x + q.y);
+	} else if (id < 10.5) {
+		vec2 c = fract(p / 9.0) - 0.5;
+		return smoothstep(0.22, 0.05, length(c));
 	}
-	float z = abs(fract(p.x / 16.0) - 0.5) * 16.0;
-	return smoothstep(1.45, 0.3, abs(fract((p.y + z) / 14.0) - 0.5) * 14.0);
+	return smoothstep(1.3, 0.25, abs(fract(p.y / 11.0) - 0.5) * 11.0) * smoothstep(0.35, 0.15, abs(fract(p.x / 22.0) - 0.5));
 }
 
 void fragment() {
@@ -164,7 +174,7 @@ void fragment() {
 		vec3 empty_tint = mix(vec3(0.62, 0.76, 0.90), vec3(0.55, 0.62, 0.72), backdrop);
 		float edge = smoothstep(max(18.0, u_wall), 0.0, -sd_i);
 		rgb = empty_tint;
-		alpha = mix(0.045, 0.16 + backdrop * 0.10, edge) * inside_inner;
+		alpha = mix(0.06, 0.30 + backdrop * 0.08, edge) * inside_inner;
 		float bowl = exp(-length((px - vec2(u_cx - rin * 0.12, u_bottom + rin * 0.08)) / vec2(rin * 0.48, rin * 0.26)));
 		rgb = mix(rgb, vec3(1.0), bowl * 0.22);
 		alpha = max(alpha, bowl * 0.10 * inside_inner);
