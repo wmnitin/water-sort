@@ -56,6 +56,11 @@ var _home_layer: CanvasLayer
 var _grid_layer: CanvasLayer
 var _chrome: Array = []
 var _bg_mat: ShaderMaterial
+var _bg: ColorRect
+var _hud_home: Control
+var _hud_chip: Control
+var _hud_pill: Control
+var _hud_bar: Control
 var _ambience = null
 var _ambience_kind := ""
 var _capturing := false
@@ -147,6 +152,10 @@ func _notification(what: int) -> void:
 		return
 	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED:
 		_save()
+	elif what == NOTIFICATION_WM_SIZE_CHANGED:
+		_layout_play_chrome()
+		if _mode == "play":
+			_relayout()
 
 
 func _on_system_back() -> void:
@@ -176,7 +185,8 @@ func _start_level(scene: int, level: int, keep_moves: bool) -> void:
 	_selected = -1
 	var built: Dictionary = Factory.make(scene, level)
 	if built.is_empty():
-		built = Factory.make(0, 1)
+		_show_level_error()
+		return
 	_par = int(built.get("solution_length", 8))
 	_model.load_level(built["tubes"], int(built["capacity"]), 1)
 	_apply_mood(scene)
@@ -392,18 +402,20 @@ func _relayout() -> void:
 
 
 func _layout_slots(count: int) -> Array[Vector2]:
+	var view := _screen()
+	var pad := _pad()
 	var rows := 1
 	if count > 5:
 		rows = 2
 	if count > 10:
 		rows = 3
 	var per := int(ceil(float(count) / float(rows)))
-	var margin := 40.0
+	var margin := pad.z + 12.0
 	var gap := 16.0
-	var avail := SCREEN.x - margin * 2.0
+	var avail := view.x - margin - pad.w - 12.0
 	var width := minf((avail - gap * float(per - 1)) / float(per), 210.0)
-	var top := 250.0
-	var bottom := 1660.0
+	var top := pad.x + 210.0
+	var bottom := view.y - pad.y - 210.0
 	var row_gap := 22.0
 	var max_h := (bottom - top - row_gap * float(rows - 1)) / float(rows)
 	var height := minf(clampf(width * 2.75, 240.0, 560.0), max_h)
@@ -416,7 +428,7 @@ func _layout_slots(count: int) -> Array[Vector2]:
 	for row in rows:
 		var n := mini(per, count - index)
 		var row_w := float(n) * width + float(n - 1) * gap
-		var x := (SCREEN.x - row_w) * 0.5 + width * 0.5
+		var x := (view.x - row_w) * 0.5 + width * 0.5
 		var y := y_start + float(row) * (height + row_gap)
 		for _i in n:
 			slots.append(Vector2(x, y))
@@ -522,8 +534,17 @@ var _hint_button: Button
 
 
 func _on_patterns() -> void:
-	_patterns = not _patterns
-	_pattern_state.text = "On" if _patterns else "Off"
+	_set_patterns(not _patterns)
+
+
+func _on_patterns_setting(on: bool) -> void:
+	_set_patterns(on)
+
+
+func _set_patterns(on: bool) -> void:
+	_patterns = on
+	if _pattern_state:
+		_pattern_state.text = "On" if _patterns else "Off"
 	for i in _views.size():
 		_views[i].sync(_layers_for(i), _model.is_complete_index(i), i == _selected, _patterns)
 	_save()
@@ -568,6 +589,93 @@ func _shake_button(button: Button) -> void:
 	tween.tween_property(button, "position:x", home.x, 0.04)
 
 
+func _screen() -> Vector2:
+	var visible := get_viewport().get_visible_rect().size
+	if visible.x < 2.0 or visible.y < 2.0:
+		return SCREEN
+	return visible
+
+
+func _pad() -> Vector4:
+	var view := _screen()
+	var window := Vector2(DisplayServer.window_get_size())
+	var safe := DisplayServer.get_display_safe_area()
+	var scale_x := view.x / maxf(window.x, 1.0)
+	var scale_y := view.y / maxf(window.y, 1.0)
+	var top := maxf(0.0, safe.position.y * scale_y)
+	var left := maxf(0.0, safe.position.x * scale_x)
+	var right := maxf(0.0, (window.x - safe.position.x - safe.size.x) * scale_x)
+	var bottom := maxf(0.0, (window.y - safe.position.y - safe.size.y) * scale_y)
+	return Vector4(maxf(top, 36.0), maxf(bottom, 28.0), maxf(left, 28.0), maxf(right, 28.0))
+
+
+func _layout_play_chrome() -> void:
+	var view := _screen()
+	var pad := _pad()
+	if _bg:
+		_bg.size = view
+	if _hud_home:
+		_hud_home.position = Vector2(pad.z, pad.x)
+	if _hud_pill:
+		_hud_pill.position = Vector2(view.x - pad.w - _hud_pill.size.x, pad.x)
+	if _hud_chip:
+		_hud_chip.position = Vector2((view.x - _hud_chip.size.x) * 0.5, pad.x)
+	if _moves_label:
+		_moves_label.position = Vector2((view.x - _moves_label.size.x) * 0.5, pad.x + 118.0)
+	if _hud_bar:
+		_hud_bar.position = Vector2(pad.z, view.y - pad.y - _hud_bar.size.y)
+		_hud_bar.size.x = maxf(320.0, view.x - pad.z - pad.w)
+		_layout_tools(_hud_bar)
+
+
+func _layout_tools(bar: Control) -> void:
+	var buttons: Array[Button] = []
+	for child in bar.get_children():
+		if child is Button:
+			buttons.append(child)
+	if buttons.is_empty():
+		return
+	var pad := 14.0
+	var gap := 12.0
+	var bw := (bar.size.x - pad * 2.0 - gap * float(buttons.size() - 1)) / float(buttons.size())
+	var bh := bar.size.y - pad * 2.0
+	for i in buttons.size():
+		buttons[i].position = Vector2(pad + float(i) * (bw + gap), pad)
+		buttons[i].size = Vector2(bw, bh)
+
+
+func _release_home_island() -> void:
+	if _home_layer == null:
+		return
+	for child in _home_layer.get_children():
+		if child is IslandView:
+			child.release_texture()
+
+
+func _show_level_error() -> void:
+	_hide_win()
+	_set_mode("home")
+	var layer := CanvasLayer.new()
+	layer.layer = 24
+	add_child(layer)
+	var dim := ColorRect.new()
+	dim.color = Color(0.02, 0.02, 0.05, 0.72)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(dim)
+	var view := _screen()
+	var card := _frosted_on(layer, Rect2(view.x * 0.5 - 420, view.y * 0.5 - 220, 840, 440), 36.0)
+	var title := _label(card, "Level unavailable", Vector2(40, 48), Vector2(760, 80), 42, TEXT)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var body := _label(card, "This level could not be built. Head home and try another.", Vector2(60, 150), Vector2(720, 100), 26, MUTED)
+	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var home := _gloss_button(card, Rect2(130, 280, 580, 110), "Home", "", ACCENT)
+	home.pressed.connect(func() -> void:
+		layer.queue_free()
+		_show_home()
+	)
+
+
 func _build_background() -> void:
 	var bg := ColorRect.new()
 	bg.position = Vector2.ZERO
@@ -591,10 +699,12 @@ func _build_background() -> void:
 	mat.set_shader_parameter("orb_mix", 0.0)
 	bg.material = mat
 	add_child(bg)
+	_bg = bg
 
 
 func _build_hud() -> void:
 	var chip := _frosted(Rect2(300, 52, 480, 108), 40.0)
+	_hud_chip = chip
 	var mark := TextureRect.new()
 	mark.texture = Icons.texture("vial")
 	mark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -611,6 +721,7 @@ func _build_hud() -> void:
 	_moves_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_chrome.append(_moves_label)
 	var home_pad := _frosted(Rect2(36, 52, 112, 108), 36.0)
+	_hud_home = home_pad
 	var home_icon := TextureRect.new()
 	home_icon.texture = Icons.texture("home")
 	home_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -629,6 +740,7 @@ func _build_hud() -> void:
 	home_pad.add_child(home_button)
 
 	var pill := _frosted(Rect2(820, 52, 220, 108), 40.0)
+	_hud_pill = pill
 	var picon := TextureRect.new()
 	picon.texture = Icons.texture("patterns")
 	picon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -648,6 +760,8 @@ func _build_hud() -> void:
 	pill.add_child(pattern_button)
 
 	var bar := _frosted(Rect2(36, 1700, 1008, 172), 40.0)
+	_hud_bar = bar
+	_layout_play_chrome()
 	_undo_count = _tool(bar, 0, "Undo", "undo", "0")
 	_extra_count = _tool(bar, 1, "Extra tube", "extra", "1")
 	_tool(bar, 2, "Restart", "restart", "")
@@ -746,8 +860,11 @@ func _show_win() -> void:
 	dim.size = SCREEN
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP
 	_win_layer.add_child(dim)
-	_confetti(_win_layer, 70)
-	var card := _frosted_on(_win_layer, Rect2(70, 700, 940, 900), 48.0)
+	var view := _screen()
+	var pad := _pad()
+	var card_rect := Rect2((view.x - 940.0) * 0.5, clampf(view.y * 0.5 - 420.0, pad.x + 200.0, view.y - 980.0), 940, 860)
+	_confetti(_win_layer, 48, Rect2(0, pad.x + 190.0, view.x, maxf(40.0, card_rect.position.y - pad.x - 200.0)))
+	var card := _frosted_on(_win_layer, card_rect, 48.0)
 	_label(card, "Lumina Vials", Vector2(0, 42), Vector2(card.size.x, 40), 24, ACCENT).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_stars(card, Vector2(card.size.x * 0.5, 150), earned)
 	var title := _label(card, "Hue harmony", Vector2(0, 210), Vector2(card.size.x, 90), 68, TEXT)
@@ -813,7 +930,7 @@ func _star(outer: float, inner: float) -> PackedVector2Array:
 	return pts
 
 
-func _confetti(layer: CanvasLayer, count: int) -> void:
+func _confetti(layer: CanvasLayer, count: int, band: Rect2) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = _level * 17 + 3
 	for i in count:
@@ -826,7 +943,10 @@ func _confetti(layer: CanvasLayer, count: int) -> void:
 			piece.polygon = PackedVector2Array([
 				Vector2(-w, -h * 0.5), Vector2(w, -h * 0.5), Vector2(w, h * 0.5), Vector2(-w, h * 0.5)
 			])
-		piece.position = Vector2(rng.randf_range(20, 1060), rng.randf_range(24, 1560))
+		piece.position = Vector2(
+			rng.randf_range(band.position.x + 16.0, band.end.x - 16.0),
+			rng.randf_range(band.position.y, band.end.y)
+		)
 		piece.rotation = rng.randf() * TAU
 		piece.color = PaletteScript.COLORS[i % PaletteScript.COLORS.size()]
 		piece.z_index = 2
@@ -914,7 +1034,6 @@ func _save() -> void:
 	cfg.set_value("meta", "sound", _sound)
 	cfg.set_value("meta", "music", _music)
 	cfg.set_value("meta", "vibration", _vibration)
-	cfg.set_value("meta", "splash", _splash_id)
 	for star_key in _progress.keys():
 		cfg.set_value("stars", str(star_key), int(_progress[star_key]))
 	if not _session.is_empty():
@@ -939,7 +1058,6 @@ func _load_save() -> void:
 	_sound = bool(cfg.get_value("meta", "sound", true))
 	_music = bool(cfg.get_value("meta", "music", true))
 	_vibration = bool(cfg.get_value("meta", "vibration", true))
-	_splash_id = str(cfg.get_value("meta", "splash", "classic"))
 	_progress = {}
 	if cfg.has_section("stars"):
 		for star_key in cfg.get_section_keys("stars"):
@@ -1025,6 +1143,7 @@ func _set_mode(mode: String) -> void:
 		shadow.visible = playing
 	if _home_layer and mode != "home":
 		_home_layer.visible = false
+		_release_home_island()
 	if mode != "grid" and _grid_layer:
 		_grid_layer.queue_free()
 		_grid_layer = null
@@ -1103,27 +1222,32 @@ func _show_picker(scene: int) -> void:
 
 
 func _build_home(layer: CanvasLayer, focus: Vector2i) -> void:
+	var view := _screen()
+	var pad := _pad()
 	var mood: Dictionary = CampaignScript.scene_def(focus.x)
 	var done := focus.y - 1 if _preview_scene >= 0 else CampaignScript.scene_completed(_progress, focus.x)
-	var gear := _round_button(layer, Rect2(40, 48, 112, 112))
+	var gear := _round_button(layer, Rect2(pad.z, pad.x, 112, 112))
 	_icon_on(gear, "gear", Vector2(24, 24), Vector2(64, 64), TEXT)
 	gear.pressed.connect(_show_settings)
-	_outlined(layer, "Level %d" % focus.y, Vector2(40, 150), Vector2(1000, 96), 78, TEXT)
-	var scene_name := _outlined(layer, str(mood["name"]), Vector2(40, 246), Vector2(1000, 64), 46, mood["accent"])
+	_outlined(layer, "Level %d" % focus.y, Vector2(40, pad.x + 96), Vector2(view.x - 80, 96), 78, TEXT)
+	var scene_name := _outlined(layer, str(mood["name"]), Vector2(40, pad.x + 192), Vector2(view.x - 80, 64), 46, mood["accent"])
 	scene_name.modulate = Color(1, 1, 1, 1)
-	var progress := _label(layer, "%d / %d" % [done, CampaignScript.LEVELS_PER_SCENE], Vector2(40, 318), Vector2(1000, 40), 28, MUTED)
+	var progress := _label(layer, "%d / %d" % [done, CampaignScript.LEVELS_PER_SCENE], Vector2(40, pad.x + 264), Vector2(view.x - 80, 40), 28, MUTED)
 	progress.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var start_h := 200.0
+	var start_y := view.y - pad.y - start_h - 12.0
+	var island_y := pad.x + 320.0
 	var island := IslandScript.new()
-	island.position = Vector2(20, 348)
-	island.size = Vector2(1040, 1180)
+	island.position = Vector2(20, island_y)
+	island.size = Vector2(view.x - 40.0, maxf(520.0, start_y - island_y - 28.0))
 	island.z_index = 1
 	island.show_scene(focus.x)
 	layer.add_child(island)
 	if _ambience:
 		_ambience.claim_front(layer)
 	var hit := Button.new()
-	hit.position = Vector2(30, 400)
-	hit.size = Vector2(1020, 1080)
+	hit.position = island.position
+	hit.size = island.size
 	hit.z_index = 2
 	hit.focus_mode = Control.FOCUS_NONE
 	var empty := StyleBoxEmpty.new()
@@ -1132,7 +1256,8 @@ func _build_home(layer: CanvasLayer, focus: Vector2i) -> void:
 	hit.add_theme_stylebox_override("pressed", empty)
 	hit.pressed.connect(_show_picker.bind(focus.x))
 	layer.add_child(hit)
-	var start := _gloss_button(layer, Rect2(110, 1548, 860, 200), "START", str(mood["name"]), mood["accent"])
+	var start_w := minf(860.0, view.x - 160.0)
+	var start := _gloss_button(layer, Rect2((view.x - start_w) * 0.5, start_y, start_w, start_h), "START", str(mood["name"]), mood["accent"])
 	start.z_index = 8
 	start.pressed.connect(_on_continue)
 
@@ -1264,22 +1389,17 @@ func _gloss_texture(width: int, height: int, base: Color) -> Texture2D:
 
 
 func _show_splash() -> void:
-	var choice := _active_splash()
-	if choice == "classic":
+	if _wants_classic_splash():
 		_show_classic_splash()
 		return
-	_show_proto_splash(choice)
+	_show_proto_splash("c")
 
 
-func _active_splash() -> String:
+func _wants_classic_splash() -> bool:
 	for arg in OS.get_cmdline_user_args():
-		if arg.begins_with("--splash="):
-			var picked := arg.trim_prefix("--splash=")
-			if picked in ["classic", "a", "b", "c", "d"]:
-				return picked
-	if _splash_id in ["classic", "a", "b", "c", "d"]:
-		return _splash_id
-	return "classic"
+		if arg == "--splash=classic":
+			return true
+	return false
 
 
 func _show_classic_splash() -> void:
@@ -1296,10 +1416,12 @@ func _show_proto_splash(id: String) -> void:
 	_build_splash(0.0, false)
 	var packed: PackedScene = load("res://scenes/splash_%s.tscn" % id)
 	var node := packed.instantiate()
+	node.allow_sound = _sound
+	node.allow_haptics = _vibration
 	_splash_root.add_child(node)
 	_splash_tween = create_tween()
-	_splash_tween.tween_method(func(t: float) -> void: node.set_clock(t), 0.0, 1.5, 1.5)
-	_splash_tween.tween_property(_splash_root, "modulate:a", 0.0, 0.28)
+	_splash_tween.tween_method(func(t: float) -> void: node.set_clock(t), 0.0, 1.7, 1.7)
+	_splash_tween.tween_property(_splash_root, "modulate:a", 0.0, 0.35)
 	_splash_tween.finished.connect(_finish_splash)
 
 
@@ -1383,8 +1505,8 @@ func _show_settings() -> void:
 	_setting_row(panel, 180, "Sound", _sound, _on_sound)
 	_setting_row(panel, 320, "Music", _music, _on_music)
 	_setting_row(panel, 460, "Vibration", _vibration, _on_vibration)
-	_splash_choice_row(panel, 580)
-	var close := _gloss_button(panel, Rect2(130, 700, 600, 120), "Close", "", ACCENT)
+	_setting_row(panel, 600, "Patterns", _patterns, _on_patterns_setting)
+	var close := _gloss_button(panel, Rect2(130, 720, 600, 120), "Close", "", ACCENT)
 	close.pressed.connect(_hide_settings)
 
 
@@ -1499,7 +1621,9 @@ func _sync_music() -> void:
 
 func _build_picker(layer: CanvasLayer, scene: int) -> void:
 	var mood: Dictionary = CampaignScript.scene_def(scene)
-	var back := _round_button(layer, Rect2(36, 36, 160, 84))
+	var view := _screen()
+	var pad := _pad()
+	var back := _round_button(layer, Rect2(pad.z, pad.x, 160, 84))
 	var back_label := _label(back, "Home", Vector2(0, 0), back.size, 28, TEXT)
 	back_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	back_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -1519,7 +1643,7 @@ func _build_picker(layer: CanvasLayer, scene: int) -> void:
 		row.add_child(_scene_chip(index, index == scene))
 	var scroll := ScrollContainer.new()
 	scroll.position = Vector2(48, 300)
-	scroll.size = Vector2(984, 1560)
+	scroll.size = Vector2(minf(984.0, view.x - 96.0), view.y - 320.0 - pad.y)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	layer.add_child(scroll)
 	var grid := GridContainer.new()
@@ -1686,6 +1810,9 @@ func _run_shots() -> void:
 	if "--splash-lab" in OS.get_cmdline_user_args():
 		await _splash_lab()
 		return
+	if "--aspect" in OS.get_cmdline_user_args():
+		await _aspect_shots()
+		return
 	if "--play" in OS.get_cmdline_user_args():
 		await _play_qa_shots(names)
 		return
@@ -1743,22 +1870,22 @@ func _run_shots() -> void:
 
 
 func _splash_lab() -> void:
-	var ids: Array[String] = ["a", "b", "c", "d"]
-	for id in ids:
-		var layer := CanvasLayer.new()
-		layer.layer = 40
-		add_child(layer)
-		var node := (load("res://scenes/splash_%s.tscn" % id) as PackedScene).instantiate()
-		layer.add_child(node)
-		await _frames(4)
-		var dir := "/tmp/splash-%s" % id
-		DirAccess.make_dir_recursive_absolute(dir)
-		for i in 15:
-			node.set_clock(float(i) * 0.1)
-			await _frames(2)
-			_save_frame(dir.path_join("frame_%02d.png" % i))
-		layer.queue_free()
-		await _frames(1)
+	var layer := CanvasLayer.new()
+	layer.layer = 40
+	add_child(layer)
+	var node := (load("res://scenes/splash_c.tscn") as PackedScene).instantiate()
+	node.allow_sound = false
+	node.allow_haptics = false
+	layer.add_child(node)
+	await _frames(4)
+	var dir := "/tmp/splash-final"
+	DirAccess.make_dir_recursive_absolute(dir)
+	var frames := 40
+	for i in frames:
+		node.set_clock(float(i) / 23.0)
+		await _frames(2)
+		_save_frame(dir.path_join("frame_%02d.png" % i))
+	layer.queue_free()
 	print("SPLASH LAB DONE")
 	get_tree().quit()
 
@@ -1777,6 +1904,29 @@ func _save_frame(path: String) -> void:
 			image.resize(1080, 1920, Image.INTERPOLATE_LANCZOS)
 	var err := image.save_png(path)
 	print("FRAME ", path, " err", err)
+
+
+func _aspect_shots() -> void:
+	_force_phone_window(1920)
+	await _frames(3)
+	_layout_play_chrome()
+	_place_mid_puzzle(0, 12, 3)
+	await _frames(4)
+	_grab("play-fire-1080x1920", Vector2i(1080, 1920))
+	_place_mid_puzzle(9, 12, 3)
+	await _frames(4)
+	_grab("play-galaxy-1080x1920", Vector2i(1080, 1920))
+	_force_phone_window(2340)
+	await _frames(4)
+	_layout_play_chrome()
+	_place_mid_puzzle(0, 12, 3)
+	await _frames(4)
+	_grab("play-fire-1080x2340", Vector2i(1080, 2340))
+	_place_mid_puzzle(9, 12, 3)
+	await _frames(4)
+	_grab("play-galaxy-1080x2340", Vector2i(1080, 2340))
+	print("SHOTS DONE")
+	get_tree().quit()
 
 
 func _play_qa_shots(names: Array[String]) -> void:
@@ -1868,18 +2018,18 @@ func _frames(count: int) -> void:
 		await RenderingServer.frame_post_draw
 
 
-func _grab(shot: String) -> void:
+func _grab(shot: String, force_size: Vector2i = Vector2i(1080, 1920)) -> void:
 	var image := get_viewport().get_texture().get_image()
 	if image == null:
 		print("SHOT EMPTY ", shot)
 		return
-	if image.get_width() != 1080 or image.get_height() != 1920:
-		if image.get_width() >= 1080 and image.get_height() >= 1920:
-			var x := (image.get_width() - 1080) >> 1
-			var y := (image.get_height() - 1920) >> 1
-			image = image.get_region(Rect2i(x, y, 1080, 1920))
+	if image.get_width() != force_size.x or image.get_height() != force_size.y:
+		if image.get_width() >= force_size.x and image.get_height() >= force_size.y:
+			var x := (image.get_width() - force_size.x) >> 1
+			var y := (image.get_height() - force_size.y) >> 1
+			image = image.get_region(Rect2i(x, y, force_size.x, force_size.y))
 		else:
-			image.resize(1080, 1920, Image.INTERPOLATE_LANCZOS)
+			image.resize(force_size.x, force_size.y, Image.INTERPOLATE_LANCZOS)
 	var dirs: Array[String] = [
 		ProjectSettings.globalize_path("res://docs/previews"),
 		"/opt/cursor/artifacts",
@@ -1891,12 +2041,12 @@ func _grab(shot: String) -> void:
 		print("SHOT ", path, " ", image.get_width(), "x", image.get_height(), " err", err)
 
 
-func _force_phone_window() -> void:
+func _force_phone_window(height: int = 1920) -> void:
 	var win := get_window()
 	win.mode = Window.MODE_WINDOWED
 	win.borderless = true
 	win.content_scale_size = Vector2i(1080, 1920)
 	win.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
-	win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
-	win.size = Vector2i(1080, 1920)
+	win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+	win.size = Vector2i(1080, height)
 	win.position = Vector2i(0, 0)

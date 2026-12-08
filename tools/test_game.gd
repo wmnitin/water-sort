@@ -247,6 +247,11 @@ func _ramp() -> bool:
 
 
 func _levels() -> bool:
+	var seen := {}
+	var first_len: Array[int] = []
+	var last_len: Array[int] = []
+	first_len.resize(Campaign.SCENE_COUNT)
+	last_len.resize(Campaign.SCENE_COUNT)
 	for scene in Campaign.SCENE_COUNT:
 		for level in Campaign.LEVELS_PER_SCENE:
 			var number := level + 1
@@ -277,5 +282,24 @@ func _levels() -> bool:
 			if not Factory._replay_wins(first["tubes"], cap, first["known"]):
 				print("scene ", scene, " level ", number, " solver path failed")
 				return false
+			var form := Factory.canonical(first["tubes"])
+			if seen.has(form):
+				print("duplicate stacks scene ", scene, " level ", number, " matches ", seen[form])
+				return false
+			seen[form] = "%d:%d" % [scene, number]
+			var length := int(first["solution_length"])
+			if number == 1:
+				first_len[scene] = length
+			if number == Campaign.LEVELS_PER_SCENE:
+				last_len[scene] = length
+			if scene >= 7 and length < int(Factory.difficulty(scene, number)["target_moves"]):
+				print("scene ", scene, " level ", number, " solution ", length, " below target")
+				return false
+		if scene >= 7 and last_len[scene] <= first_len[scene]:
+			print("scene ", scene, " L50 ", last_len[scene], " is not harder than L1 ", first_len[scene])
+			return false
 		print("solved scene ", scene + 1)
+	if seen.size() != Campaign.LEVEL_TOTAL:
+		print("expected ", Campaign.LEVEL_TOTAL, " unique boards, got ", seen.size())
+		return false
 	return true

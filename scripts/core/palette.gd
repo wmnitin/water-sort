@@ -4,18 +4,18 @@ class_name Palette
 ## Twelve jewel tones. Pattern index matches the colour so the toggle is stable.
 
 const COLORS: Array[Color] = [
-	Color("FF4D4D"),
-	Color("FF8A1E"),
-	Color("FFE14A"),
-	Color("22D37A"),
-	Color("1FE0D0"),
-	Color("4C86FF"),
-	Color("A06BFF"),
-	Color("FF5CAD"),
-	Color("D2FF4D"),
-	Color("7AF0FF"),
-	Color("F4F1EA"),
-	Color("C46B2C"),
+	Color("D82E2E"), # crimson
+	Color("F36A00"), # amber
+	Color("F3FF07"), # gold
+	Color("18C967"), # emerald
+	Color("2BABB1"), # teal
+	Color("2577D5"), # azure
+	Color("3113AA"), # violet, shifted toward blue
+	Color("B60067"), # magenta
+	Color("61D410"), # lime, shifted toward green
+	Color("5FCDD9"), # ice
+	Color("FFF3F9"), # silver
+	Color("6A3B30"), # copper, separated from crimson and amber
 ]
 
 

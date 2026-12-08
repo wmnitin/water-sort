@@ -10,15 +10,19 @@ const SCENE_COUNT := 5
 const LEVELS_PER_SCENE := 50
 
 
+static var _cache: Dictionary = {}
+static var _used: Dictionary = {}
+
+
 static func difficulty(scene: int, level: int) -> Dictionary:
 	var tutorial := scene == 0 and level <= 2
 	var colors := _color_count(scene, level)
-	# One empty pair everywhere. Later scenes are harder because more colours are mixed.
 	return {
 		"colors": colors,
 		"empty": 2,
 		"capacity": 4,
 		"tutorial": tutorial,
+		"target_moves": _target_moves(scene, level),
 	}
 
 
@@ -36,20 +40,81 @@ static func _color_count(scene: int, level: int) -> int:
 	return clampi(int(round(lerpf(float(starts[s]), float(ends[s]), t))), 3, 12)
 
 
+static func canonical(tubes: Array) -> String:
+	return _key(tubes)
+
+
 static func make(scene: int, level: int) -> Dictionary:
-	for attempt in 40:
+	var id := "%d_%d" % [scene, level]
+	if _cache.has(id):
+		return _cache[id]
+	_fill_through(scene, level)
+	return _cache.get(id, {})
+
+
+static func _fill_through(scene: int, level: int) -> void:
+	for earlier in scene:
+		for number in LEVELS_PER_SCENE:
+			_fill_one(earlier, number + 1)
+	for number in level:
+		_fill_one(scene, number + 1)
+
+
+static func _fill_one(scene: int, level: int) -> void:
+	var id := "%d_%d" % [scene, level]
+	if _cache.has(id):
+		return
+	var target := _target_moves(scene, level)
+	var best: Dictionary = {}
+	var best_gap := 100000
+	var fallback: Dictionary = {}
+	var fallback_len := -1
+	for attempt in 90:
 		var built := _attempt(scene, level, attempt)
 		if built.is_empty():
+			continue
+		if _used.has(canonical(built["tubes"])):
 			continue
 		var solution: Array = solve(built["tubes"], int(built["capacity"]))
 		if solution.is_empty():
 			continue
 		if not _replay_wins(built["tubes"], int(built["capacity"]), solution):
 			continue
-		built["solution_length"] = solution.size()
+		var length := solution.size()
+		built["solution_length"] = length
 		built["known"] = solution
-		return built
-	return {}
+		if scene < 7:
+			best = built
+			break
+		if length >= target and length - target < best_gap:
+			best = built
+			best_gap = length - target
+			if best_gap == 0:
+				break
+		elif length > fallback_len:
+			fallback = built
+			fallback_len = length
+	if best.is_empty():
+		best = fallback
+	if best.is_empty():
+		return
+	_used[canonical(best["tubes"])] = id
+	_cache[id] = best
+
+
+static func _target_moves(scene: int, level: int) -> int:
+	# Inside the 12-colour band the deal is chosen so the solution keeps climbing.
+	if scene < 7:
+		return 0
+	var t := clampf(float(level - 1) / float(LEVELS_PER_SCENE - 1), 0.0, 1.0)
+	var start := 45
+	var finish := 48
+	if scene == 8:
+		start = 46
+	elif scene >= 9:
+		start = 47
+		finish = 49
+	return int(round(lerpf(float(start), float(finish), t)))
 
 
 static func adjacency(tubes: Array) -> int:

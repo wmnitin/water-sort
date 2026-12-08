@@ -24,6 +24,11 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
+func release_texture() -> void:
+	_tex = null
+	queue_redraw()
+
+
 func show_scene(index: int) -> void:
 	scene_index = clampi(index, 0, NAMES.size() - 1)
 	_tex = load("res://assets/islands/island_%s.png" % NAMES[scene_index])

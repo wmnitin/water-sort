@@ -33,6 +33,13 @@ void fragment() {
 		float edge = smoothstep(0.42, 0.5, r) * smoothstep(0.62, 0.48, r);
 		vec3 col = bent.rgb + vec3(0.55, 0.75, 0.9) * edge * lens_strength;
 		COLOR = vec4(col, bent.a * fade);
+	} else if (mode == 3) {
+		float shade = mix(0.72, 1.0, 1.0 - UV.y);
+		vec3 col = vec3(0.62, 0.96, 0.93) * shade;
+		col = mix(col, vec3(1.0, 1.0, 1.0), smoothstep(0.46, 0.05, UV.y) * 0.55);
+		float band = smoothstep(sweep - 0.04, sweep, UV.x) * smoothstep(sweep + 0.1, sweep, UV.x);
+		col += vec3(0.85, 0.97, 1.0) * band;
+		COLOR = vec4(col, mask.a * fade);
 	} else {
 		float band = smoothstep(sweep - 0.08, sweep, UV.x) * smoothstep(sweep + 0.08, sweep, UV.x);
 		vec3 col = mask.rgb + vec3(0.85, 0.92, 1.0) * band * 1.4;
