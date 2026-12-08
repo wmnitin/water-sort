@@ -10,6 +10,11 @@ config/description="Portrait water-sort puzzle. Twilight Glass."
 run/main_scene="res://scenes/game.tscn"
 config/features=PackedStringArray("4.7")
 config/icon="res://icon.svg"
+boot_splash/bg_color=Color(0.02, 0.016, 0.05, 1)
+boot_splash/show_image=true
+boot_splash/image="res://boot_splash.png"
+boot_splash/fullsize=false
+boot_splash/use_filter=true
 
 [display]
 

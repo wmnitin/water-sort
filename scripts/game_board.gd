@@ -14,6 +14,8 @@ const BG := preload("res://shaders/background.gdshader")
 const FROST := preload("res://shaders/frosted_panel.gdshader")
 const RADIAL := preload("res://shaders/radial_fx.gdshader")
 const AmbienceScript := preload("res://scripts/scene_ambience.gd")
+const IslandScript := preload("res://scripts/island_view.gd")
+const SplashScript := preload("res://scripts/splash_fill.gd")
 
 const SCREEN := Vector2(1080, 1920)
 const SAVE_PATH := "user://luminavials.cfg"
@@ -58,6 +60,15 @@ var _ambience = null
 var _ambience_kind := ""
 var _capturing := false
 var _shot_name := ""
+var _sound := true
+var _music := true
+var _vibration := true
+var _music_player: AudioStreamPlayer
+var _splash_layer: CanvasLayer
+var _splash_root: Control
+var _settings_layer: CanvasLayer
+var _preview_scene := -1
+var _preview_level := 1
 
 
 func _ready() -> void:
@@ -66,6 +77,10 @@ func _ready() -> void:
 	_ambience.z_index = -3
 	add_child(_ambience)
 	_sfx = SfxScript.new()
+	_music_player = AudioStreamPlayer.new()
+	_music_player.stream = _sfx.music_stream
+	_music_player.volume_db = -22.0
+	add_child(_music_player)
 	_model = WaterSortScript.new()
 	_build_background()
 	_build_hud()
@@ -79,7 +94,7 @@ func _ready() -> void:
 
 func _boot() -> void:
 	_load_save()
-	_show_home()
+	_show_splash()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -816,6 +831,8 @@ func _label(parent: Node, text: String, pos: Vector2, size: Vector2, font_size: 
 
 
 func _play(stream: AudioStreamWAV) -> void:
+	if not _sound or stream == null:
+		return
 	var player := AudioStreamPlayer.new()
 	player.stream = stream
 	add_child(player)
@@ -824,6 +841,8 @@ func _play(stream: AudioStreamWAV) -> void:
 
 
 func _buzz(ms: int) -> void:
+	if not _vibration:
+		return
 	Input.vibrate_handheld(ms)
 
 
@@ -846,6 +865,9 @@ func _save() -> void:
 		}
 	var cfg := ConfigFile.new()
 	cfg.set_value("meta", "patterns", _patterns)
+	cfg.set_value("meta", "sound", _sound)
+	cfg.set_value("meta", "music", _music)
+	cfg.set_value("meta", "vibration", _vibration)
 	for star_key in _progress.keys():
 		cfg.set_value("stars", str(star_key), int(_progress[star_key]))
 	if not _session.is_empty():
@@ -867,6 +889,9 @@ func _load_save() -> void:
 	if cfg.load(SAVE_PATH) != OK:
 		return
 	_patterns = bool(cfg.get_value("meta", "patterns", false))
+	_sound = bool(cfg.get_value("meta", "sound", true))
+	_music = bool(cfg.get_value("meta", "music", true))
+	_vibration = bool(cfg.get_value("meta", "vibration", true))
 	_progress = {}
 	if cfg.has_section("stars"):
 		for star_key in cfg.get_section_keys("stars"):
@@ -989,124 +1014,370 @@ func _apply_mood(scene: int) -> void:
 			view.set_rain(0.0, 0.0)
 
 
+func _focus_scene() -> Vector2i:
+	if _preview_scene >= 0:
+		return Vector2i(_preview_scene, clampi(_preview_level, 1, CampaignScript.LEVELS_PER_SCENE))
+	return CampaignScript.next_unplayed(_progress)
+
+
 func _show_home() -> void:
 	_hide_win()
+	_hide_settings()
 	_set_mode("home")
-	_apply_neutral()
+	var focus := _focus_scene()
+	_apply_mood(focus.x)
 	if _home_layer:
 		_home_layer.queue_free()
 	_home_layer = CanvasLayer.new()
 	_home_layer.layer = 12
 	add_child(_home_layer)
-	_build_home(_home_layer)
+	_build_home(_home_layer, focus)
 
 
 func _show_grid(scene: int) -> void:
-	if not CampaignScript.is_scene_unlocked(_progress, scene):
-		return
+	_show_picker(scene)
+
+
+func _show_picker(scene: int) -> void:
+	if not CampaignScript.is_scene_unlocked(_progress, scene) and _preview_scene < 0:
+		scene = _focus_scene().x
+	_hide_settings()
 	_hide_win()
+	if _grid_layer:
+		_grid_layer.queue_free()
+		_grid_layer = null
 	_set_mode("grid")
 	_apply_mood(scene)
 	_grid_layer = CanvasLayer.new()
-	_grid_layer.layer = 12
+	_grid_layer.layer = 14
 	add_child(_grid_layer)
-	_build_grid(_grid_layer, scene)
+	_build_picker(_grid_layer, scene)
 
 
-func _build_home(layer: CanvasLayer) -> void:
-	var done := CampaignScript.total_completed(_progress)
-	var mark := TextureRect.new()
-	mark.texture = Icons.texture("vial")
-	mark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	mark.size = Vector2(36, 54)
-	mark.position = Vector2(78, 18)
-	mark.modulate = ACCENT
-	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layer.add_child(mark)
-	var title := _label(layer, "Lumina Vials", Vector2(120, 12), Vector2(880, 64), 48, TEXT)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var progress := _label(layer, "%d / %d levels" % [done, CampaignScript.LEVEL_TOTAL], Vector2(80, 78), Vector2(920, 36), 22, MUTED)
+func _build_home(layer: CanvasLayer, focus: Vector2i) -> void:
+	var mood: Dictionary = CampaignScript.scene_def(focus.x)
+	var done := focus.y - 1 if _preview_scene >= 0 else CampaignScript.scene_completed(_progress, focus.x)
+	var gear := _round_button(layer, Rect2(40, 48, 112, 112))
+	_icon_on(gear, "gear", Vector2(24, 24), Vector2(64, 64), TEXT)
+	gear.pressed.connect(_show_settings)
+	_outlined(layer, "Level %d" % focus.y, Vector2(40, 150), Vector2(1000, 96), 78, TEXT)
+	var scene_name := _outlined(layer, str(mood["name"]), Vector2(40, 246), Vector2(1000, 64), 46, mood["accent"])
+	scene_name.modulate = Color(1, 1, 1, 1)
+	var progress := _label(layer, "%d / %d" % [done, CampaignScript.LEVELS_PER_SCENE], Vector2(40, 318), Vector2(1000, 40), 28, MUTED)
 	progress.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var nxt := CampaignScript.next_unplayed(_progress)
-	var continue_text := "Continue" if done < CampaignScript.LEVEL_TOTAL else "Play"
-	var mood: Dictionary = CampaignScript.scene_def(nxt.x)
-	var subtitle := "%s  ·  Level %d" % [mood["name"], nxt.y]
-	var play := _solid_button(layer, Rect2(70, 122, 940, 108), continue_text, subtitle)
-	play.pressed.connect(_on_continue)
-	var card_w := 470.0
-	var card_h := 292.0
-	var gap_x := 20.0
-	var gap_y := 12.0
-	var x0 := (SCREEN.x - card_w * 2.0 - gap_x) * 0.5
-	var y0 := 248.0
-	for scene in CampaignScript.SCENE_COUNT:
-		var col := scene % 2
-		var row := int(scene / 2.0)
-		_scene_card(layer, scene, Rect2(
-			x0 + float(col) * (card_w + gap_x),
-			y0 + float(row) * (card_h + gap_y),
-			card_w,
-			card_h
-		))
+	var island := IslandScript.new()
+	island.position = Vector2(40, 390)
+	island.size = Vector2(1000, 980)
+	island.pivot_offset = island.size * 0.5
+	island.scale = Vector2(2.45, 2.45)
+	island.show_scene(focus.x)
+	layer.add_child(island)
+	var hit := Button.new()
+	hit.position = Vector2(40, 420)
+	hit.size = Vector2(1000, 1040)
+	hit.focus_mode = Control.FOCUS_NONE
+	var empty := StyleBoxEmpty.new()
+	hit.add_theme_stylebox_override("normal", empty)
+	hit.add_theme_stylebox_override("hover", empty)
+	hit.add_theme_stylebox_override("pressed", empty)
+	hit.pressed.connect(_show_picker.bind(focus.x))
+	layer.add_child(hit)
+	var fill: Color = mood["accent"].lightened(0.22)
+	var ink := Color("1A140C") if fill.get_luminance() > 0.42 else TEXT
+	var start := _gloss_button(layer, Rect2(120, 1560, 840, 196), "START", str(mood["name"]), fill, ink)
+	start.pressed.connect(_on_continue)
 
 
-func _scene_card(layer: CanvasLayer, scene: int, rect: Rect2) -> void:
-	var mood: Dictionary = CampaignScript.scene_def(scene)
-	var unlocked := CampaignScript.is_scene_unlocked(_progress, scene)
-	var finished := CampaignScript.scene_completed(_progress, scene)
+func _round_button(parent: Node, rect: Rect2) -> Button:
 	var button := Button.new()
 	button.position = rect.position
 	button.size = rect.size
 	button.focus_mode = Control.FOCUS_NONE
-	button.disabled = not unlocked
 	var box := StyleBoxFlat.new()
-	box.bg_color = mood["bg_mid"] if unlocked else mood["bg_bot"]
-	box.border_color = mood["accent"] if unlocked else Color(1, 1, 1, 0.12)
-	box.set_border_width_all(3 if unlocked else 2)
-	box.set_corner_radius_all(32)
+	box.bg_color = Color(1, 1, 1, 0.08)
+	box.border_color = Color(1, 1, 1, 0.28)
+	box.set_border_width_all(3)
+	box.set_corner_radius_all(int(rect.size.x * 0.5))
+	var pressed := box.duplicate()
+	pressed.bg_color = Color(1, 1, 1, 0.16)
+	button.add_theme_stylebox_override("normal", box)
+	button.add_theme_stylebox_override("hover", box)
+	button.add_theme_stylebox_override("pressed", pressed)
+	parent.add_child(button)
+	return button
+
+
+func _icon_on(parent: Node, kind: String, pos: Vector2, icon_size: Vector2, tint: Color) -> void:
+	var icon := TextureRect.new()
+	icon.texture = Icons.texture(kind)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.position = pos
+	icon.size = icon_size
+	icon.modulate = tint
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(icon)
+
+
+func _outlined(parent: Node, text: String, pos: Vector2, box_size: Vector2, font_size: int, color: Color) -> Label:
+	for offset in [Vector2(-3, 0), Vector2(3, 0), Vector2(0, -3), Vector2(0, 3), Vector2(-2, -2), Vector2(2, 2)]:
+		var shadow := _label(parent, text, pos + offset, box_size, font_size, Color(0, 0, 0, 0.82))
+		shadow.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var label := _label(parent, text, pos, box_size, font_size, color)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	return label
+
+
+func _gloss_button(parent: Node, rect: Rect2, title: String, subtitle: String, fill: Color, ink: Color) -> Button:
+	var button := Button.new()
+	button.position = rect.position
+	button.size = rect.size
+	button.focus_mode = Control.FOCUS_NONE
+	var box := StyleBoxFlat.new()
+	box.bg_color = fill
+	box.set_corner_radius_all(48)
+	box.shadow_color = Color(fill.r, fill.g, fill.b, 0.35)
+	box.shadow_size = 22
+	box.shadow_offset = Vector2(0, 8)
+	var pressed := box.duplicate()
+	pressed.bg_color = fill.darkened(0.08)
+	button.add_theme_stylebox_override("normal", box)
+	button.add_theme_stylebox_override("hover", box)
+	button.add_theme_stylebox_override("pressed", pressed)
+	parent.add_child(button)
+	var shine := Panel.new()
+	shine.position = Vector2(36, 16)
+	shine.size = Vector2(rect.size.x - 72, rect.size.y * 0.42)
+	shine.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var gloss := StyleBoxFlat.new()
+	gloss.bg_color = Color(1, 1, 1, 0.28)
+	gloss.corner_radius_top_left = 32
+	gloss.corner_radius_top_right = 32
+	gloss.corner_radius_bottom_left = 20
+	gloss.corner_radius_bottom_right = 20
+	shine.add_theme_stylebox_override("panel", gloss)
+	button.add_child(shine)
+	var heading := _label(button, title, Vector2(0, 28), Vector2(rect.size.x, 78), 64, ink)
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var sub := _label(button, subtitle, Vector2(0, 112), Vector2(rect.size.x, 40), 26, Color(ink, 0.72))
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	return button
+
+
+func _show_splash() -> void:
+	_build_splash(0.04)
+	var tube = _splash_root.get_node("Tube")
+	var tween := create_tween()
+	tween.tween_method(func(value: float) -> void: tube.amount = value, 0.04, 1.0, 1.25)
+	tween.tween_interval(0.15)
+	tween.tween_property(_splash_root, "modulate:a", 0.0, 0.35)
+	tween.finished.connect(_finish_splash)
+
+
+func _build_splash(fill: float) -> void:
+	if _splash_layer:
+		_splash_layer.queue_free()
+	_splash_layer = CanvasLayer.new()
+	_splash_layer.layer = 30
+	add_child(_splash_layer)
+	_splash_root = Control.new()
+	_splash_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_splash_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	_splash_layer.add_child(_splash_root)
+	var backdrop := ColorRect.new()
+	backdrop.color = BG_TOP
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_splash_root.add_child(backdrop)
+	var title := _outlined(_splash_root, "Lumina Vials", Vector2(40, 430), Vector2(1000, 100), 72, TEXT)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var tube := SplashScript.new()
+	tube.name = "Tube"
+	tube.position = Vector2(390, 620)
+	tube.size = Vector2(300, 560)
+	tube.amount = fill
+	tube.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_splash_root.add_child(tube)
+
+
+func _finish_splash() -> void:
+	if _splash_layer:
+		_splash_layer.queue_free()
+		_splash_layer = null
+	_splash_root = null
+	_show_home()
+	_sync_music()
+
+
+func _show_splash_still(fill: float) -> void:
+	_build_splash(fill)
+
+
+func _close_splash() -> void:
+	if _splash_layer:
+		_splash_layer.queue_free()
+		_splash_layer = null
+	_splash_root = null
+
+
+func _show_settings() -> void:
+	_hide_settings()
+	_settings_layer = CanvasLayer.new()
+	_settings_layer.layer = 18
+	add_child(_settings_layer)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.55)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.pressed:
+			_hide_settings()
+	)
+	_settings_layer.add_child(dim)
+	var panel := Panel.new()
+	panel.position = Vector2(110, 480)
+	panel.size = Vector2(860, 820)
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var card := StyleBoxFlat.new()
+	card.bg_color = Color("121826")
+	card.border_color = Color(1, 1, 1, 0.2)
+	card.set_border_width_all(3)
+	card.set_corner_radius_all(40)
+	panel.add_theme_stylebox_override("panel", card)
+	_settings_layer.add_child(panel)
+	var title := _label(panel, "Settings", Vector2(0, 36), Vector2(860, 80), 48, TEXT)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_setting_row(panel, 180, "Sound", _sound, _on_sound)
+	_setting_row(panel, 320, "Music", _music, _on_music)
+	_setting_row(panel, 460, "Vibration", _vibration, _on_vibration)
+	var close := _solid_button(panel, Rect2(140, 640, 580, 120), "Close", "")
+	close.pressed.connect(_hide_settings)
+
+
+func _setting_row(parent: Node, y: float, caption: String, on: bool, handler: Callable) -> void:
+	var name := _label(parent, caption, Vector2(56, y), Vector2(420, 88), 36, TEXT)
+	name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var pill := Button.new()
+	pill.position = Vector2(560, y + 8)
+	pill.size = Vector2(220, 72)
+	pill.focus_mode = Control.FOCUS_NONE
+	pill.toggle_mode = true
+	pill.set_pressed_no_signal(on)
+	pill.text = "On" if on else "Off"
+	pill.add_theme_font_size_override("font_size", 30)
+	pill.add_theme_color_override("font_color", MUTED)
+	pill.add_theme_color_override("font_pressed_color", ACCENT_INK)
+	pill.add_theme_color_override("font_hover_color", TEXT)
+	var off := StyleBoxFlat.new()
+	off.bg_color = Color("1C2638")
+	off.border_color = Color(1, 1, 1, 0.16)
+	off.set_border_width_all(2)
+	off.set_corner_radius_all(36)
+	var on_box := off.duplicate()
+	on_box.bg_color = ACCENT
+	on_box.border_color = ACCENT
+	pill.add_theme_stylebox_override("normal", off)
+	pill.add_theme_stylebox_override("hover", off)
+	pill.add_theme_stylebox_override("pressed", on_box)
+	pill.add_theme_stylebox_override("hover_pressed", on_box)
+	pill.toggled.connect(func(pressed: bool) -> void:
+		pill.text = "On" if pressed else "Off"
+		handler.call(pressed)
+	)
+	parent.add_child(pill)
+
+
+func _on_sound(on: bool) -> void:
+	_sound = on
+	_save()
+
+
+func _on_music(on: bool) -> void:
+	_music = on
+	_sync_music()
+	_save()
+
+
+func _on_vibration(on: bool) -> void:
+	_vibration = on
+	_save()
+
+
+func _hide_settings() -> void:
+	if _settings_layer:
+		_settings_layer.queue_free()
+		_settings_layer = null
+
+
+func _sync_music() -> void:
+	if _music_player == null:
+		return
+	if _music and not _capturing:
+		if not _music_player.playing:
+			_music_player.play()
+	else:
+		_music_player.stop()
+
+
+func _build_picker(layer: CanvasLayer, scene: int) -> void:
+	var mood: Dictionary = CampaignScript.scene_def(scene)
+	var back := _round_button(layer, Rect2(36, 36, 160, 84))
+	var back_label := _label(back, "Home", Vector2(0, 0), back.size, 28, TEXT)
+	back_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	back_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	back.pressed.connect(_show_home)
+	var heading := _label(layer, mood["name"], Vector2(220, 36), Vector2(820, 56), 40, TEXT)
+	var done := CampaignScript.scene_completed(_progress, scene)
+	_label(layer, "%d / %d" % [done, CampaignScript.LEVELS_PER_SCENE], Vector2(220, 92), Vector2(820, 36), 22, mood["accent"])
+	var chips := ScrollContainer.new()
+	chips.position = Vector2(36, 160)
+	chips.size = Vector2(1008, 112)
+	chips.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	layer.add_child(chips)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	chips.add_child(row)
+	for index in CampaignScript.SCENE_COUNT:
+		row.add_child(_scene_chip(index, index == scene))
+	var scroll := ScrollContainer.new()
+	scroll.position = Vector2(48, 300)
+	scroll.size = Vector2(984, 1560)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	layer.add_child(scroll)
+	var grid := GridContainer.new()
+	grid.columns = 5
+	grid.add_theme_constant_override("h_separation", 16)
+	grid.add_theme_constant_override("v_separation", 16)
+	scroll.add_child(grid)
+	var frontier := CampaignScript.next_unplayed(_progress)
+	for level in CampaignScript.LEVELS_PER_SCENE:
+		grid.add_child(_level_cell(scene, level + 1, frontier, mood))
+
+
+func _scene_chip(scene: int, selected: bool) -> Button:
+	var mood: Dictionary = CampaignScript.scene_def(scene)
+	var unlocked := CampaignScript.is_scene_unlocked(_progress, scene)
+	var button := Button.new()
+	button.custom_minimum_size = Vector2(196, 88)
+	button.focus_mode = Control.FOCUS_NONE
+	button.text = mood["name"]
+	button.disabled = not unlocked
+	button.add_theme_font_size_override("font_size", 24)
+	button.add_theme_color_override("font_color", TEXT if unlocked else MUTED)
+	button.add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0.28))
+	var box := StyleBoxFlat.new()
+	box.bg_color = mood["bg_mid"] if unlocked else Color(0, 0, 0, 0.35)
+	box.border_color = mood["accent"] if selected else Color(1, 1, 1, 0.12)
+	box.set_border_width_all(4 if selected else 2)
+	box.set_corner_radius_all(24)
+	box.content_margin_left = 12
+	box.content_margin_right = 12
 	button.add_theme_stylebox_override("normal", box)
 	button.add_theme_stylebox_override("hover", box)
 	button.add_theme_stylebox_override("pressed", box)
 	button.add_theme_stylebox_override("disabled", box)
 	if unlocked:
-		button.pressed.connect(_show_grid.bind(scene))
-	layer.add_child(button)
-	var stripe := ColorRect.new()
-	stripe.color = mood["accent"]
-	stripe.position = Vector2(0, 28)
-	stripe.size = Vector2(14, rect.size.y - 56)
-	stripe.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	button.add_child(stripe)
-	var name := _label(button, mood["name"], Vector2(28, 22), Vector2(rect.size.x - 90, 48), 32, TEXT if unlocked else MUTED)
-	var blurb := _label(button, mood["blurb"], Vector2(28, 74), Vector2(rect.size.x - 56, 56), 16, MUTED)
-	var count := _label(button, "%d / %d" % [finished, CampaignScript.LEVELS_PER_SCENE], Vector2(28, 136), Vector2(rect.size.x - 56, 36), 22, mood["accent"] if unlocked else MUTED)
-	var bar_bg := ColorRect.new()
-	bar_bg.color = Color(1, 1, 1, 0.1)
-	bar_bg.position = Vector2(28, 188)
-	bar_bg.size = Vector2(rect.size.x - 56, 10)
-	bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	button.add_child(bar_bg)
-	var bar := ColorRect.new()
-	bar.color = mood["accent"]
-	bar.position = Vector2(28, 188)
-	var width := (rect.size.x - 56.0) * float(finished) / float(CampaignScript.LEVELS_PER_SCENE)
-	bar.size = Vector2(maxf(width, 0.0), 10)
-	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	button.add_child(bar)
-	if not unlocked:
-		var lock := TextureRect.new()
-		lock.texture = Icons.texture("lock")
-		lock.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		lock.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		lock.size = Vector2(64, 64)
-		lock.position = Vector2(rect.size.x - 78, 24)
-		lock.modulate = MUTED
-		lock.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		button.add_child(lock)
-	name.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	blurb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	count.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		button.pressed.connect(_show_picker.bind(scene))
+	return button
 
 
 func _solid_button(parent: Node, rect: Rect2, title: String, subtitle: String) -> Button:
@@ -1232,6 +1503,37 @@ func _first_pour() -> Vector2i:
 
 func _run_shots() -> void:
 	await _frames(2)
+	if "--home" in OS.get_cmdline_user_args():
+		_show_splash_still(0.55)
+		await _frames(4)
+		_grab("splash")
+		_close_splash()
+		for level in 36:
+			CampaignScript.record(_progress, 0, level + 1, 3)
+		_preview_scene = -1
+		_show_home()
+		await _frames(10)
+		_grab("home-fire")
+		_show_settings()
+		await _frames(3)
+		_grab("home-settings")
+		_hide_settings()
+		_show_picker(0)
+		await _frames(4)
+		_grab("home-picker")
+		_preview_scene = 3
+		_preview_level = 18
+		_show_home()
+		await _frames(10)
+		_grab("home-snow")
+		_preview_scene = 9
+		_preview_level = 7
+		_show_home()
+		await _frames(10)
+		_grab("home-galaxy")
+		print("SHOTS DONE")
+		get_tree().quit()
+		return
 	if "--only=galaxy" in OS.get_cmdline_user_args():
 		_start_level(9, 1, false)
 		await _frames(8)

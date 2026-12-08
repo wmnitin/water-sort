@@ -64,6 +64,8 @@ static func _alpha(kind: String, p: Vector2) -> float:
 			return _home(p)
 		"lock":
 			return _lock(p)
+		"gear":
+			return _gear(p)
 		"badge":
 			return _fill_circle(p, Vector2(64, 64), 54.0)
 		_:
@@ -146,6 +148,21 @@ static func _home(p: Vector2) -> float:
 	if p.x > 54.0 and p.x < 74.0 and p.y > 78.0 and p.y < 108.0:
 		door = 1.0
 	return clampf(maxf(roof, body) - door, 0.0, 1.0)
+
+
+static func _gear(p: Vector2) -> float:
+	var center := Vector2(64, 64)
+	var dist := p.distance_to(center)
+	var teeth := 0.0
+	if dist > 34.0 and dist < 54.0:
+		var ang := fposmod(atan2(p.y - center.y, p.x - center.x), TAU)
+		if fposmod(ang, TAU / 8.0) < TAU / 16.0:
+			teeth = 1.0
+	var ring := _band(absf(dist - 30.0), 8.0)
+	var hub := _fill_circle(p, center, 12.0)
+	if _fill_circle(p, center, 5.5) > 0.5:
+		return 0.0
+	return maxf(teeth, maxf(ring, hub))
 
 
 static func _lock(p: Vector2) -> float:

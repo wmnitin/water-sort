@@ -7,6 +7,7 @@ var select_stream: AudioStreamWAV
 var pour_stream: AudioStreamWAV
 var complete_stream: AudioStreamWAV
 var win_stream: AudioStreamWAV
+var music_stream: AudioStreamWAV
 
 
 func _init() -> void:
@@ -14,6 +15,7 @@ func _init() -> void:
 	pour_stream = _pour(0.42)
 	complete_stream = _chime([523.25, 659.25, 783.99], 0.11, 0.2)
 	win_stream = _chime([523.25, 659.25, 783.99, 1046.5], 0.16, 0.22)
+	music_stream = _pad()
 
 
 func _tone(freq: float, duration: float, volume: float, noise: bool) -> AudioStreamWAV:
@@ -78,6 +80,33 @@ func _chime(freqs: Array, note: float, volume: float) -> AudioStreamWAV:
 		data[i * 2] = value & 255
 		data[i * 2 + 1] = (value >> 8) & 255
 	return _wav(data, rate)
+
+
+func _pad() -> AudioStreamWAV:
+	var rate := 22050
+	var duration := 4.0
+	var count := int(rate * duration)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	for i in count:
+		var t := float(i) / float(rate)
+		var edge := 0.06
+		var env := 1.0
+		if t < edge:
+			env = t / edge
+		elif t > duration - edge:
+			env = (duration - t) / edge
+		var sample := sin(TAU * 196.0 * t) * 0.22
+		sample += sin(TAU * 246.94 * t) * 0.16
+		sample += sin(TAU * 293.66 * t) * 0.1
+		var value := int(clampf(sample * env * 0.45, -1.0, 1.0) * 32767.0)
+		data[i * 2] = value & 255
+		data[i * 2 + 1] = (value >> 8) & 255
+	var stream := _wav(data, rate)
+	stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	stream.loop_begin = 0
+	stream.loop_end = count
+	return stream
 
 
 func _wav(data: PackedByteArray, rate: int) -> AudioStreamWAV:
