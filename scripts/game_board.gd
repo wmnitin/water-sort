@@ -3,6 +3,7 @@ extends Node2D
 ## Lumina Vials. Twilight Glass, portrait, tap to pour.
 
 const Factory := preload("res://scripts/core/level_factory.gd")
+const CampaignScript := preload("res://scripts/core/campaign.gd")
 const WaterSortScript := preload("res://scripts/core/water_sort.gd")
 const PaletteScript := preload("res://scripts/core/palette.gd")
 const TubeScript := preload("res://scripts/tube_view.gd")
@@ -12,6 +13,7 @@ const SfxScript := preload("res://scripts/audio/procedural_sfx.gd")
 const BG := preload("res://shaders/background.gdshader")
 const FROST := preload("res://shaders/frosted_panel.gdshader")
 const RADIAL := preload("res://shaders/radial_fx.gdshader")
+const AmbienceScript := preload("res://scripts/scene_ambience.gd")
 
 const SCREEN := Vector2(1080, 1920)
 const SAVE_PATH := "user://luminavials.cfg"
@@ -26,9 +28,14 @@ const ACCENT := Color("F0C14D")
 const ACCENT_INK := Color("2A2112")
 
 var _model = null
+var _scene_index := 0
 var _level := 1
 var _moves := 0
+var _par := 1
 var _patterns := false
+var _progress: Dictionary = {}
+var _session: Dictionary = {}
+var _mode := "home"
 var _selected := -1
 var _busy := false
 var _views: Array = []
@@ -43,12 +50,21 @@ var _undo_count: Label
 var _extra_count: Label
 var _pattern_state: Label
 var _win_layer: CanvasLayer
+var _home_layer: CanvasLayer
+var _grid_layer: CanvasLayer
+var _chrome: Array = []
+var _bg_mat: ShaderMaterial
+var _ambience = null
+var _ambience_kind := ""
 var _capturing := false
 var _shot_name := ""
 
 
 func _ready() -> void:
 	Input.emulate_mouse_from_touch = true
+	_ambience = AmbienceScript.new()
+	_ambience.z_index = -3
+	add_child(_ambience)
 	_sfx = SfxScript.new()
 	_model = WaterSortScript.new()
 	_build_background()
@@ -62,13 +78,12 @@ func _ready() -> void:
 
 
 func _boot() -> void:
-	if not _load_save():
-		_start_level(1, false)
-	_refresh_hud()
+	_load_save()
+	_show_home()
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _busy or _win_layer != null:
+	if _mode != "play" or _busy or _win_layer != null:
 		return
 	var pressed := false
 	var at := Vector2.ZERO
@@ -98,6 +113,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		_on_tube(hit)
 
 
+func _process(_delta: float) -> void:
+	if _mode != "play" or _ambience_kind != "rain":
+		return
+	var now := Time.get_ticks_msec() / 1000.0
+	for view in _views:
+		view.set_rain(1.0, now)
+
+
 func _notification(what: int) -> void:
 	if _capturing:
 		return
@@ -105,16 +128,23 @@ func _notification(what: int) -> void:
 		_save()
 
 
-func _start_level(level: int, keep_moves: bool) -> void:
+func _start_level(scene: int, level: int, keep_moves: bool) -> void:
+	_scene_index = scene
 	_level = level
 	if not keep_moves:
 		_moves = 0
 	_selected = -1
-	var built: Dictionary = Factory.make(level)
+	var built: Dictionary = Factory.make(scene, level)
+	if built.is_empty():
+		built = Factory.make(0, 1)
+	_par = int(built.get("solution_length", 8))
 	_model.load_level(built["tubes"], int(built["capacity"]), 1)
+	_apply_mood(scene)
 	_hide_win()
+	_set_mode("play")
 	_relayout()
 	_refresh_hud()
+	_save()
 
 
 func _resume(data: Dictionary) -> void:
@@ -311,13 +341,14 @@ func _layout_slots(count: int) -> Array[Vector2]:
 	var gap := 16.0
 	var avail := SCREEN.x - margin * 2.0
 	var width := minf((avail - gap * float(per - 1)) / float(per), 210.0)
-	var height := clampf(width * 2.75, 300.0, 560.0)
-	_tube_size = Vector2(width, height)
-	_lift = clampf(height * 0.09, 28.0, 64.0)
-	var row_gap := 28.0
-	var total_h := float(rows) * height + float(rows - 1) * row_gap
 	var top := 250.0
 	var bottom := 1660.0
+	var row_gap := 22.0
+	var max_h := (bottom - top - row_gap * float(rows - 1)) / float(rows)
+	var height := minf(clampf(width * 2.75, 240.0, 560.0), max_h)
+	_tube_size = Vector2(width, height)
+	_lift = clampf(height * 0.09, 22.0, 64.0)
+	var total_h := float(rows) * height + float(rows - 1) * row_gap
 	var y_start := top + maxf(0.0, (bottom - top - total_h) * 0.45) + height * 0.5
 	var slots: Array[Vector2] = []
 	var index := 0
@@ -438,10 +469,20 @@ func _on_patterns() -> void:
 
 
 func _on_next() -> void:
-	_level += 1
-	_moves = 0
-	_start_level(_level, false)
-	_save()
+	var scene := _scene_index
+	var level := _level + 1
+	if level > CampaignScript.LEVELS_PER_SCENE:
+		scene += 1
+		level = 1
+	if scene >= CampaignScript.SCENE_COUNT:
+		_show_home()
+		return
+	_start_level(scene, level, false)
+
+
+func _on_home() -> void:
+	_hide_win()
+	_show_home()
 
 
 func _on_replay() -> void:
@@ -474,6 +515,7 @@ func _build_background() -> void:
 	bg.z_index = -5
 	var mat := ShaderMaterial.new()
 	mat.shader = BG
+	_bg_mat = mat
 	mat.set_shader_parameter("top_col", BG_TOP)
 	mat.set_shader_parameter("mid_col", BG_MID)
 	mat.set_shader_parameter("bot_col", BG_BOT)
@@ -506,6 +548,24 @@ func _build_hud() -> void:
 	_moves_label = _label(self, "0 moves", Vector2(300, 168), Vector2(480, 36), 22, MUTED)
 	_moves_label.z_index = 20
 	_moves_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_chrome.append(_moves_label)
+	var home_pad := _frosted(Rect2(36, 52, 112, 108), 36.0)
+	var home_icon := TextureRect.new()
+	home_icon.texture = Icons.texture("home")
+	home_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	home_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	home_icon.size = Vector2(48, 48)
+	home_icon.position = Vector2(32, 30)
+	home_icon.modulate = TEXT
+	home_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	home_pad.add_child(home_icon)
+	var home_button := Button.new()
+	home_button.position = Vector2.ZERO
+	home_button.size = home_pad.size
+	home_button.flat = true
+	home_button.focus_mode = Control.FOCUS_NONE
+	home_button.pressed.connect(_on_home)
+	home_pad.add_child(home_button)
 
 	var pill := _frosted(Rect2(820, 52, 220, 108), 40.0)
 	var picon := TextureRect.new()
@@ -544,15 +604,15 @@ func _tool(parent: Control, slot: int, text: String, icon: String, count: String
 	if count == "":
 		return null
 	var badge := Panel.new()
-	badge.position = Vector2(button.size.x - 36, 8)
-	badge.size = Vector2(28, 28)
+	badge.position = Vector2(button.size.x - 42, 6)
+	badge.size = Vector2(34, 34)
 	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var box := StyleBoxFlat.new()
 	box.bg_color = ACCENT
-	box.set_corner_radius_all(14)
+	box.set_corner_radius_all(17)
 	badge.add_theme_stylebox_override("panel", box)
 	button.add_child(badge)
-	var label := _label(badge, count, Vector2.ZERO, badge.size, 15, ACCENT_INK)
+	var label := _label(badge, count, Vector2.ZERO, badge.size, 18, ACCENT_INK)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	return label
@@ -583,12 +643,12 @@ func _tool_button_only(parent: Control, slot: int, text: String, icon: String) -
 	icon_rect.texture = Icons.texture(icon)
 	icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	icon_rect.size = Vector2(46, 46)
-	icon_rect.position = Vector2((bw - 46.0) * 0.5, 14)
+	icon_rect.size = Vector2(58, 58)
+	icon_rect.position = Vector2((bw - 58.0) * 0.5, 8)
 	icon_rect.modulate = TEXT
 	icon_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	button.add_child(icon_rect)
-	var label := _label(button, text, Vector2(4, 68), Vector2(bw - 8.0, 40), 20, TEXT)
+	var label := _label(button, text, Vector2(4, 72), Vector2(bw - 8.0, 40), 22, TEXT)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if text == "Hint":
@@ -597,8 +657,10 @@ func _tool_button_only(parent: Control, slot: int, text: String, icon: String) -
 
 
 func _refresh_hud() -> void:
+	var scene_name: String = CampaignScript.scene_def(_scene_index)["name"]
 	_level_label.text = "Level  %d" % _level
-	_moves_label.text = "%d move" % _moves if _moves == 1 else "%d moves" % _moves
+	var move_word := "move" if _moves == 1 else "moves"
+	_moves_label.text = "%s   ·   %d %s" % [scene_name, _moves, move_word]
 	if _undo_count:
 		_undo_count.text = str(_model.undo_stack.size())
 	if _extra_count:
@@ -608,6 +670,11 @@ func _refresh_hud() -> void:
 
 
 func _show_win() -> void:
+	var earned := CampaignScript.rate(_moves, _par)
+	CampaignScript.record(_progress, _scene_index, _level, earned)
+	if int(_session.get("scene", -2)) == _scene_index and int(_session.get("level", -2)) == _level:
+		_session = {}
+	_save()
 	_hide_win()
 	_win_layer = CanvasLayer.new()
 	_win_layer.layer = 20
@@ -621,7 +688,7 @@ func _show_win() -> void:
 	_confetti(_win_layer, 70)
 	var card := _frosted_on(_win_layer, Rect2(70, 700, 940, 900), 48.0)
 	_label(card, "Lumina Vials", Vector2(0, 42), Vector2(card.size.x, 40), 24, ACCENT).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_stars(card, Vector2(card.size.x * 0.5, 150))
+	_stars(card, Vector2(card.size.x * 0.5, 150), earned)
 	var title := _label(card, "Hue harmony", Vector2(0, 210), Vector2(card.size.x, 90), 68, TEXT)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var sub := _label(card, "Level %d is complete" % _level, Vector2(0, 310), Vector2(card.size.x, 44), 32, MUTED)
@@ -663,7 +730,7 @@ func _hide_win() -> void:
 		_win_layer = null
 
 
-func _stars(parent: Control, at: Vector2) -> void:
+func _stars(parent: Control, at: Vector2, earned: int) -> void:
 	var root := Node2D.new()
 	root.position = at
 	parent.add_child(root)
@@ -672,7 +739,7 @@ func _stars(parent: Control, at: Vector2) -> void:
 		var star := Polygon2D.new()
 		star.polygon = _star(22.0 * sc, 9.0 * sc)
 		star.position = Vector2((i - 1) * 84.0, -6.0 if i == 1 else 0.0)
-		star.color = ACCENT
+		star.color = ACCENT if i < earned else Color(ACCENT, 0.28)
 		root.add_child(star)
 
 
@@ -729,6 +796,9 @@ func _frosted_on(parent: Node, rect: Rect2, radius: float) -> ColorRect:
 	mat.set_shader_parameter("blur_px", 6.0)
 	panel.material = mat
 	parent.add_child(panel)
+	if parent == self:
+		_chrome.append(copy)
+		_chrome.append(panel)
 	return panel
 
 
@@ -760,28 +830,54 @@ func _buzz(ms: int) -> void:
 func _save() -> void:
 	if _capturing or _model == null:
 		return
+	if _mode == "play" and CampaignScript.stars_of(_progress, _scene_index, _level) == 0:
+		_session = {
+			"scene": _scene_index,
+			"level": _level,
+			"moves": _moves,
+			"par": _par,
+			"patterns": _patterns,
+			"capacity": _model.capacity,
+			"tubes": _model.tubes,
+			"initial": _model.initial_tubes,
+			"extra": _model.extra_left,
+			"initial_extra": _model.initial_extra,
+			"undo": _model.undo_stack,
+		}
 	var cfg := ConfigFile.new()
-	cfg.set_value("game", "level", _level)
-	cfg.set_value("game", "moves", _moves)
-	cfg.set_value("game", "patterns", _patterns)
-	cfg.set_value("game", "capacity", _model.capacity)
-	cfg.set_value("game", "tubes", _model.tubes)
-	cfg.set_value("game", "initial", _model.initial_tubes)
-	cfg.set_value("game", "extra", _model.extra_left)
-	cfg.set_value("game", "initial_extra", _model.initial_extra)
-	cfg.set_value("game", "undo", _model.undo_stack)
+	cfg.set_value("meta", "patterns", _patterns)
+	for star_key in _progress.keys():
+		cfg.set_value("stars", str(star_key), int(_progress[star_key]))
+	if not _session.is_empty():
+		cfg.set_value("session", "scene", int(_session["scene"]))
+		cfg.set_value("session", "level", int(_session["level"]))
+		cfg.set_value("session", "moves", int(_session["moves"]))
+		cfg.set_value("session", "par", int(_session.get("par", 8)))
+		cfg.set_value("session", "capacity", int(_session["capacity"]))
+		cfg.set_value("session", "extra", int(_session["extra"]))
+		cfg.set_value("session", "initial_extra", int(_session["initial_extra"]))
+		cfg.set_value("session", "tubes", _session["tubes"])
+		cfg.set_value("session", "initial", _session["initial"])
+		cfg.set_value("session", "undo", _session["undo"])
 	cfg.save(SAVE_PATH)
 
 
-func _load_save() -> bool:
+func _load_save() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SAVE_PATH) != OK:
-		return false
-	var tubes = _as_tubes(cfg.get_value("game", "tubes", []))
-	var initial = _as_tubes(cfg.get_value("game", "initial", []))
-	if tubes.is_empty() or initial.is_empty():
-		return false
-	var undo_raw = cfg.get_value("game", "undo", [])
+		return
+	_patterns = bool(cfg.get_value("meta", "patterns", false))
+	_progress = {}
+	if cfg.has_section("stars"):
+		for star_key in cfg.get_section_keys("stars"):
+			_progress[star_key] = int(cfg.get_value("stars", star_key))
+	if not cfg.has_section("session"):
+		return
+	var tubes := _as_tubes(cfg.get_value("session", "tubes", []))
+	var initial := _as_tubes(cfg.get_value("session", "initial", []))
+	if tubes.is_empty():
+		return
+	var undo_raw = cfg.get_value("session", "undo", [])
 	var undo: Array = []
 	for snap in undo_raw:
 		if snap is Dictionary and snap.has("tubes"):
@@ -789,18 +885,18 @@ func _load_save() -> bool:
 				"tubes": _as_tubes(snap["tubes"]),
 				"extra_left": int(snap.get("extra_left", 1)),
 			})
-	_resume({
-		"level": int(cfg.get_value("game", "level", 1)),
-		"moves": int(cfg.get_value("game", "moves", 0)),
-		"patterns": bool(cfg.get_value("game", "patterns", false)),
-		"capacity": int(cfg.get_value("game", "capacity", 4)),
+	_session = {
+		"scene": int(cfg.get_value("session", "scene", 0)),
+		"level": int(cfg.get_value("session", "level", 1)),
+		"moves": int(cfg.get_value("session", "moves", 0)),
+		"par": int(cfg.get_value("session", "par", 8)),
+		"capacity": int(cfg.get_value("session", "capacity", 4)),
+		"extra": int(cfg.get_value("session", "extra", 1)),
+		"initial_extra": int(cfg.get_value("session", "initial_extra", 1)),
 		"tubes": tubes,
 		"initial": initial,
-		"extra": int(cfg.get_value("game", "extra", 1)),
-		"initial_extra": int(cfg.get_value("game", "initial_extra", 1)),
 		"undo": undo,
-	})
-	return true
+	}
 
 
 func _as_tubes(raw) -> Array:
@@ -816,17 +912,314 @@ func _as_tubes(raw) -> Array:
 	return out
 
 
-func _present_solved(level: int) -> void:
-	var built: Dictionary = Factory.make(level)
-	_level = level
-	_model.load_level(built["tubes"], int(built["capacity"]), 1)
-	for move in built["known"]:
-		WaterSortScript.apply_pour(_model.tubes, _model.capacity, int(move["src"]), int(move["dst"]))
-	_moves = built["known"].size()
+func _resume_session() -> void:
+	_scene_index = int(_session["scene"])
+	_level = int(_session["level"])
+	_moves = int(_session["moves"])
+	_par = int(_session.get("par", 8))
+	_patterns = bool(_session.get("patterns", _patterns))
 	_selected = -1
+	_model.capacity = int(_session["capacity"])
+	_model.tubes = _session["tubes"]
+	_model.initial_tubes = _session["initial"]
+	_model.extra_left = int(_session["extra"])
+	_model.initial_extra = int(_session["initial_extra"])
+	_model.undo_stack = _session["undo"]
+	_apply_mood(_scene_index)
+	_hide_win()
+	_set_mode("play")
 	_relayout()
 	_refresh_hud()
-	_show_win()
+
+
+func _on_continue() -> void:
+	var nxt := CampaignScript.next_unplayed(_progress)
+	if int(_session.get("scene", -1)) == nxt.x and int(_session.get("level", -1)) == nxt.y and _session.has("tubes"):
+		_resume_session()
+	else:
+		_start_level(nxt.x, nxt.y, false)
+
+
+func _set_mode(mode: String) -> void:
+	_mode = mode
+	var playing := mode == "play"
+	for node in _chrome:
+		if is_instance_valid(node):
+			node.visible = playing
+	for view in _views:
+		view.visible = playing
+	for shadow in _shadows:
+		shadow.visible = playing
+	if _home_layer and mode != "home":
+		_home_layer.visible = false
+	if mode != "grid" and _grid_layer:
+		_grid_layer.queue_free()
+		_grid_layer = null
+
+
+func _apply_neutral() -> void:
+	_ambience_kind = ""
+	if _ambience:
+		_ambience.clear_scene()
+	if _bg_mat == null:
+		return
+	_bg_mat.set_shader_parameter("top_col", BG_TOP)
+	_bg_mat.set_shader_parameter("mid_col", BG_MID)
+	_bg_mat.set_shader_parameter("bot_col", BG_BOT)
+	_bg_mat.set_shader_parameter("orb_a", Color(0.10, 0.05, 0.20, 0.55))
+	_bg_mat.set_shader_parameter("orb_b", Color(0.02, 0.06, 0.14, 0.45))
+	_bg_mat.set_shader_parameter("orb_c", Color(0.07, 0.04, 0.02, 0.28))
+
+
+func _apply_mood(scene: int) -> void:
+	if _bg_mat == null:
+		return
+	var mood: Dictionary = CampaignScript.scene_def(scene)
+	_bg_mat.set_shader_parameter("top_col", mood["bg_top"])
+	_bg_mat.set_shader_parameter("mid_col", mood["bg_mid"])
+	_bg_mat.set_shader_parameter("bot_col", mood["bg_bot"])
+	_bg_mat.set_shader_parameter("orb_a", mood["orb_a"])
+	_bg_mat.set_shader_parameter("orb_b", mood["orb_b"])
+	_bg_mat.set_shader_parameter("orb_c", mood["orb_c"])
+	_ambience_kind = str(mood.get("ambience", ""))
+	if _ambience:
+		_ambience.show_scene(mood)
+	if _ambience_kind != "rain":
+		for view in _views:
+			view.set_rain(0.0, 0.0)
+
+
+func _show_home() -> void:
+	_hide_win()
+	_set_mode("home")
+	_apply_neutral()
+	if _home_layer:
+		_home_layer.queue_free()
+	_home_layer = CanvasLayer.new()
+	_home_layer.layer = 12
+	add_child(_home_layer)
+	_build_home(_home_layer)
+
+
+func _show_grid(scene: int) -> void:
+	if not CampaignScript.is_scene_unlocked(_progress, scene):
+		return
+	_hide_win()
+	_set_mode("grid")
+	_apply_mood(scene)
+	_grid_layer = CanvasLayer.new()
+	_grid_layer.layer = 12
+	add_child(_grid_layer)
+	_build_grid(_grid_layer, scene)
+
+
+func _build_home(layer: CanvasLayer) -> void:
+	var done := CampaignScript.total_completed(_progress)
+	var mark := TextureRect.new()
+	mark.texture = Icons.texture("vial")
+	mark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	mark.size = Vector2(36, 54)
+	mark.position = Vector2(78, 18)
+	mark.modulate = ACCENT
+	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(mark)
+	var title := _label(layer, "Lumina Vials", Vector2(120, 12), Vector2(880, 64), 48, TEXT)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var progress := _label(layer, "%d / %d levels" % [done, CampaignScript.LEVEL_TOTAL], Vector2(80, 78), Vector2(920, 36), 22, MUTED)
+	progress.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var nxt := CampaignScript.next_unplayed(_progress)
+	var continue_text := "Continue" if done < CampaignScript.LEVEL_TOTAL else "Play"
+	var mood: Dictionary = CampaignScript.scene_def(nxt.x)
+	var subtitle := "%s  ·  Level %d" % [mood["name"], nxt.y]
+	var play := _solid_button(layer, Rect2(70, 122, 940, 108), continue_text, subtitle)
+	play.pressed.connect(_on_continue)
+	var card_w := 470.0
+	var card_h := 292.0
+	var gap_x := 20.0
+	var gap_y := 12.0
+	var x0 := (SCREEN.x - card_w * 2.0 - gap_x) * 0.5
+	var y0 := 248.0
+	for scene in CampaignScript.SCENE_COUNT:
+		var col := scene % 2
+		var row := int(scene / 2.0)
+		_scene_card(layer, scene, Rect2(
+			x0 + float(col) * (card_w + gap_x),
+			y0 + float(row) * (card_h + gap_y),
+			card_w,
+			card_h
+		))
+
+
+func _scene_card(layer: CanvasLayer, scene: int, rect: Rect2) -> void:
+	var mood: Dictionary = CampaignScript.scene_def(scene)
+	var unlocked := CampaignScript.is_scene_unlocked(_progress, scene)
+	var finished := CampaignScript.scene_completed(_progress, scene)
+	var button := Button.new()
+	button.position = rect.position
+	button.size = rect.size
+	button.focus_mode = Control.FOCUS_NONE
+	button.disabled = not unlocked
+	var box := StyleBoxFlat.new()
+	box.bg_color = mood["bg_mid"] if unlocked else mood["bg_bot"]
+	box.border_color = mood["accent"] if unlocked else Color(1, 1, 1, 0.12)
+	box.set_border_width_all(3 if unlocked else 2)
+	box.set_corner_radius_all(32)
+	button.add_theme_stylebox_override("normal", box)
+	button.add_theme_stylebox_override("hover", box)
+	button.add_theme_stylebox_override("pressed", box)
+	button.add_theme_stylebox_override("disabled", box)
+	if unlocked:
+		button.pressed.connect(_show_grid.bind(scene))
+	layer.add_child(button)
+	var stripe := ColorRect.new()
+	stripe.color = mood["accent"]
+	stripe.position = Vector2(0, 28)
+	stripe.size = Vector2(14, rect.size.y - 56)
+	stripe.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	button.add_child(stripe)
+	var name := _label(button, mood["name"], Vector2(28, 22), Vector2(rect.size.x - 90, 48), 32, TEXT if unlocked else MUTED)
+	var blurb := _label(button, mood["blurb"], Vector2(28, 74), Vector2(rect.size.x - 56, 56), 16, MUTED)
+	var count := _label(button, "%d / %d" % [finished, CampaignScript.LEVELS_PER_SCENE], Vector2(28, 136), Vector2(rect.size.x - 56, 36), 22, mood["accent"] if unlocked else MUTED)
+	var bar_bg := ColorRect.new()
+	bar_bg.color = Color(1, 1, 1, 0.1)
+	bar_bg.position = Vector2(28, 188)
+	bar_bg.size = Vector2(rect.size.x - 56, 10)
+	bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	button.add_child(bar_bg)
+	var bar := ColorRect.new()
+	bar.color = mood["accent"]
+	bar.position = Vector2(28, 188)
+	var width := (rect.size.x - 56.0) * float(finished) / float(CampaignScript.LEVELS_PER_SCENE)
+	bar.size = Vector2(maxf(width, 0.0), 10)
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	button.add_child(bar)
+	if not unlocked:
+		var lock := TextureRect.new()
+		lock.texture = Icons.texture("lock")
+		lock.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		lock.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		lock.size = Vector2(64, 64)
+		lock.position = Vector2(rect.size.x - 78, 24)
+		lock.modulate = MUTED
+		lock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		button.add_child(lock)
+	name.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	blurb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	count.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+func _solid_button(parent: Node, rect: Rect2, title: String, subtitle: String) -> Button:
+	var button := Button.new()
+	button.position = rect.position
+	button.size = rect.size
+	button.focus_mode = Control.FOCUS_NONE
+	var box := StyleBoxFlat.new()
+	box.bg_color = ACCENT
+	box.set_corner_radius_all(36)
+	box.shadow_color = Color(ACCENT, 0.28)
+	box.shadow_size = 18
+	button.add_theme_stylebox_override("normal", box)
+	button.add_theme_stylebox_override("hover", box)
+	button.add_theme_stylebox_override("pressed", box)
+	parent.add_child(button)
+	var heading := _label(button, title, Vector2(0, 12), Vector2(rect.size.x, 52), 40, ACCENT_INK)
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	heading.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sub := _label(button, subtitle, Vector2(0, 64), Vector2(rect.size.x, 32), 20, Color("5C4816"))
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return button
+
+
+func _build_grid(layer: CanvasLayer, scene: int) -> void:
+	var mood: Dictionary = CampaignScript.scene_def(scene)
+	var back := Button.new()
+	back.position = Vector2(36, 36)
+	back.size = Vector2(160, 72)
+	back.focus_mode = Control.FOCUS_NONE
+	back.text = "Scenes"
+	back.add_theme_font_size_override("font_size", 26)
+	back.add_theme_color_override("font_color", TEXT)
+	var back_box := StyleBoxFlat.new()
+	back_box.bg_color = Color(1, 1, 1, 0.06)
+	back_box.border_color = Color(1, 1, 1, 0.16)
+	back_box.set_border_width_all(2)
+	back_box.set_corner_radius_all(24)
+	back.add_theme_stylebox_override("normal", back_box)
+	back.add_theme_stylebox_override("hover", back_box)
+	back.add_theme_stylebox_override("pressed", back_box)
+	back.pressed.connect(_show_home)
+	layer.add_child(back)
+	var heading := _label(layer, mood["name"], Vector2(210, 28), Vector2(820, 56), 40, TEXT)
+	var done := CampaignScript.scene_completed(_progress, scene)
+	var sub := _label(layer, "%d / %d complete" % [done, CampaignScript.LEVELS_PER_SCENE], Vector2(210, 86), Vector2(820, 36), 22, mood["accent"])
+	var scroll := ScrollContainer.new()
+	scroll.position = Vector2(48, 160)
+	scroll.size = Vector2(984, 1700)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	layer.add_child(scroll)
+	var grid := GridContainer.new()
+	grid.columns = 5
+	grid.add_theme_constant_override("h_separation", 16)
+	grid.add_theme_constant_override("v_separation", 16)
+	scroll.add_child(grid)
+	var frontier := CampaignScript.next_unplayed(_progress)
+	for level in CampaignScript.LEVELS_PER_SCENE:
+		var number := level + 1
+		grid.add_child(_level_cell(scene, number, frontier, mood))
+
+
+func _level_cell(scene: int, level: int, frontier: Vector2i, mood: Dictionary) -> Button:
+	var unlocked := CampaignScript.is_level_unlocked(_progress, scene, level)
+	var stars := CampaignScript.stars_of(_progress, scene, level)
+	var current := unlocked and stars == 0 and frontier.x == scene and frontier.y == level
+	var button := Button.new()
+	button.custom_minimum_size = Vector2(176, 168)
+	button.focus_mode = Control.FOCUS_NONE
+	button.disabled = not unlocked
+	var box := StyleBoxFlat.new()
+	if current:
+		box.bg_color = Color("24304A")
+		box.border_color = ACCENT
+		box.set_border_width_all(4)
+	elif stars > 0:
+		box.bg_color = Color("161E30")
+		box.border_color = mood["accent"]
+		box.set_border_width_all(2)
+	else:
+		box.bg_color = Color("0C1018")
+		box.border_color = Color(1, 1, 1, 0.08)
+		box.set_border_width_all(2)
+	box.set_corner_radius_all(28)
+	button.add_theme_stylebox_override("normal", box)
+	button.add_theme_stylebox_override("hover", box)
+	button.add_theme_stylebox_override("pressed", box)
+	button.add_theme_stylebox_override("disabled", box)
+	if unlocked:
+		button.pressed.connect(_start_level.bind(scene, level, false))
+	var number := _label(button, str(level), Vector2(0, 18), Vector2(176, 64), 36, TEXT if unlocked else Color(1, 1, 1, 0.28))
+	number.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	number.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if stars > 0:
+		var row := _label(button, "★".repeat(stars), Vector2(0, 96), Vector2(176, 40), 22, ACCENT)
+		row.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	elif not unlocked:
+		var lock := TextureRect.new()
+		lock.texture = Icons.texture("lock")
+		lock.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		lock.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		lock.size = Vector2(36, 36)
+		lock.position = Vector2(70, 100)
+		lock.modulate = Color(1, 1, 1, 0.35)
+		lock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		button.add_child(lock)
+	elif current:
+		var tag := _label(button, "Play", Vector2(0, 100), Vector2(176, 36), 22, ACCENT)
+		tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return button
 
 
 func _first_pour() -> Vector2i:
@@ -839,24 +1232,30 @@ func _first_pour() -> Vector2i:
 
 func _run_shots() -> void:
 	await _frames(2)
-	_start_level(1, false)
-	await _frames(8)
+	if "--only=galaxy" in OS.get_cmdline_user_args():
+		_start_level(9, 1, false)
+		await _frames(8)
+		_grab("scene-galaxy")
+		print("SHOTS DONE")
+		get_tree().quit()
+		return
+	for level in 12:
+		CampaignScript.record(_progress, 0, level + 1, 1 + (level % 3))
+	_show_home()
+	await _frames(6)
+	_grab("twilight-scenes")
+	_show_grid(0)
+	await _frames(6)
+	_grab("twilight-grid")
+	var names: Array[String] = ["fire", "water", "sand", "snow", "rain", "forest", "autumn", "blossom", "aurora", "galaxy"]
+	for scene in CampaignScript.SCENE_COUNT:
+		var level := 36 if scene == 0 else 1
+		_start_level(scene, level, false)
+		await _frames(8)
+		_grab("scene-%s" % names[scene])
+	_start_level(0, 1, false)
+	await _frames(6)
 	_grab("twilight-early")
-	_start_level(36, false)
-	await _frames(8)
-	_grab("twilight-hard")
-	_start_level(3, false)
-	await _frames(4)
-	var pour := _first_pour()
-	_shot_name = "twilight-pour"
-	if pour.x >= 0:
-		await _animate_pour(pour.x, pour.y)
-	if _shot_name != "":
-		_grab("twilight-pour")
-		_shot_name = ""
-	_present_solved(5)
-	await _frames(8)
-	_grab("twilight-win")
 	print("SHOTS DONE")
 	get_tree().quit()
 

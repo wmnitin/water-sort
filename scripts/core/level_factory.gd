@@ -1,56 +1,64 @@
 extends RefCounted
 class_name LevelFactory
 
-## Deterministic, always-solvable levels. Seed is the level number.
-## Scrambles are exact inverses of legal pours, then a search confirms a solution.
+## Deterministic levels for a scene and a level inside it.
+## Later levels are single-colour layers only. A search confirms each one.
 
 const Water := preload("res://scripts/core/water_sort.gd")
 
+const SCENE_COUNT := 5
+const LEVELS_PER_SCENE := 50
 
-static func difficulty(level: int) -> Dictionary:
-	var colors := 3
-	if level >= 4:
-		colors = 4
-	if level >= 8:
-		colors = 5
-	if level >= 14:
-		colors = 6
-	if level >= 22:
-		colors = 7
-	if level >= 34:
-		colors = 8
-	if level >= 50:
-		colors = 9
-	if level >= 70:
-		colors = 10
-	if level >= 100:
-		colors = 11
-	if level >= 140:
-		colors = 12
-	# At least one split per colour, plus a few extra mixes. Kept shallow enough to search.
-	var steps := colors + clampi(3 + int(level / 40.0), 3, 6)
+
+static func difficulty(scene: int, level: int) -> Dictionary:
+	var tutorial := scene == 0 and level <= 2
+	var colors := _color_count(scene, level)
+	# One empty pair everywhere. Later scenes are harder because more colours are mixed.
 	return {
 		"colors": colors,
 		"empty": 2,
 		"capacity": 4,
-		"steps": steps,
+		"tutorial": tutorial,
 	}
 
 
-static func make(level: int) -> Dictionary:
-	for attempt in 48:
-		var built := _attempt(level, attempt)
-		if built.is_empty() or built.has("fail"):
+static func _color_count(scene: int, level: int) -> int:
+	# Tutorial stays on three colours. After that each scene climbs, and the next
+	# scene starts higher than the previous start but below the previous ending.
+	if scene == 0 and level <= 2:
+		return 3
+	var starts: Array[int] = [5, 6, 7, 8, 9, 10, 11, 12, 12, 12]
+	var ends: Array[int] = [8, 9, 10, 11, 12, 12, 12, 12, 12, 12]
+	var s := clampi(scene, 0, 9)
+	var t := float(level - 1) / float(LEVELS_PER_SCENE - 1)
+	if scene == 0:
+		t = clampf(float(level - 3) / 47.0, 0.0, 1.0)
+	return clampi(int(round(lerpf(float(starts[s]), float(ends[s]), t))), 3, 12)
+
+
+static func make(scene: int, level: int) -> Dictionary:
+	for attempt in 40:
+		var built := _attempt(scene, level, attempt)
+		if built.is_empty():
 			continue
-		var solution: Array = solve(built["tubes"], int(built["capacity"]), int(built["steps"]) + 4)
+		var solution: Array = solve(built["tubes"], int(built["capacity"]))
 		if solution.is_empty():
 			continue
 		if not _replay_wins(built["tubes"], int(built["capacity"]), solution):
 			continue
 		built["solution_length"] = solution.size()
+		built["known"] = solution
 		return built
-	# Last resort: a short, hand-checked scramble pattern still passed through the solver.
-	return _attempt(level, 99)
+	return {}
+
+
+static func adjacency(tubes: Array) -> int:
+	var count := 0
+	for tube in tubes:
+		for i in range(1, tube.size()):
+			if int(tube[i]) == int(tube[i - 1]):
+				count += 1
+	return count
 
 
 static func solve(state: Array, capacity: int, _max_depth: int = 16) -> Array:
@@ -140,10 +148,11 @@ static func _heap_pop(heap: Array) -> Dictionary:
 	return top
 
 
-static func _attempt(level: int, attempt: int) -> Dictionary:
-	var spec := difficulty(level)
+static func _attempt(scene: int, level: int, attempt: int) -> Dictionary:
+	var spec := difficulty(scene, level)
 	var cap := int(spec["capacity"])
 	var colors := int(spec["colors"])
+	var tutorial: bool = spec["tutorial"]
 	var tubes: Array = []
 	for color in colors:
 		var tube: Array = []
@@ -153,43 +162,107 @@ static func _attempt(level: int, attempt: int) -> Dictionary:
 	for _e in int(spec["empty"]):
 		tubes.append([])
 	var rng := RandomNumberGenerator.new()
-	rng.seed = int(level) * 100003 + int(attempt) * 7919
-	var steps := int(spec["steps"])
-	var guard := 0
-	var done := 0
+	rng.seed = int(scene) * 1000003 + int(level) * 10007 + int(attempt) * 7919
 	var backward: Array = []
-	while done < steps and guard < steps * 60:
-		guard += 1
-		var options := _reverse_options(tubes, cap)
-		if options.is_empty():
-			break
-		var pick: Dictionary = options[rng.randi() % options.size()]
-		var src := int(pick["src"])
-		var dst := int(pick["dst"])
-		_transfer(tubes, src, dst, int(pick["k"]))
-		backward.append({"src": dst, "dst": src})
-		done += 1
-	if done < colors:
-		return {}
+	if tutorial:
+		var target := 4 + level
+		var guard := 0
+		var done := 0
+		while done < target and guard < target * 40:
+			guard += 1
+			var options := _reverse_options(tubes, cap, false, false)
+			if options.is_empty():
+				break
+			var pick: Dictionary = options[rng.randi() % options.size()]
+			var k := mini(2, int(pick["k"]))
+			_transfer(tubes, int(pick["src"]), int(pick["dst"]), k)
+			backward.append({"src": int(pick["dst"]), "dst": int(pick["src"])})
+			done += 1
+		if done < 3:
+			return {}
+	else:
+		tubes = _dealt_board(colors, cap, int(spec["empty"]), rng)
+		backward = []
 	if Water.is_won(tubes, cap):
+		return {}
+	if not tutorial and adjacency(tubes) != 0:
+		return {}
+	if tutorial and (backward.is_empty() or adjacency(tubes) == 0):
 		return {}
 	for tube in tubes:
 		if Water.is_tube_complete(tube, cap):
 			return {}
-	backward.reverse()
-	if not _replay_wins(tubes, cap, backward):
-		return {}
+	if tutorial:
+		backward.reverse()
+		if not _replay_wins(tubes, cap, backward):
+			return {}
 	return {
+		"scene": scene,
 		"level": level,
 		"tubes": tubes,
 		"capacity": cap,
 		"colors": colors,
-		"steps": done,
+		"steps": backward.size() if tutorial else colors * 4,
 		"known": backward,
+		"tutorial": tutorial,
+		"adjacency": adjacency(tubes),
 	}
 
 
-static func _reverse_options(tubes: Array, cap: int) -> Array:
+static func _dealt_board(colors: int, cap: int, empties: int, rng: RandomNumberGenerator) -> Array:
+	var steps: Array[int] = []
+	for step in range(1, colors):
+		if _gcd(step, colors) == 1:
+			steps.append(step)
+	var step := steps[rng.randi() % steps.size()]
+	var start := rng.randi() % colors
+	var seq: Array[int] = []
+	for i in colors * cap:
+		seq.append(posmod(start + i * step, colors))
+	var tubes: Array = []
+	for t in colors:
+		var tube: Array = []
+		for k in cap:
+			tube.append(seq[t * cap + k])
+		if rng.randi() % 2 == 1:
+			tube.reverse()
+		tubes.append(tube)
+	for _e in empties:
+		tubes.append([])
+	for i in range(tubes.size() - 1, 0, -1):
+		var j := rng.randi() % (i + 1)
+		var tmp = tubes[i]
+		tubes[i] = tubes[j]
+		tubes[j] = tmp
+	return tubes
+
+
+static func _gcd(a: int, b: int) -> int:
+	var x := absi(a)
+	var y := absi(b)
+	while y != 0:
+		var r := x % y
+		x = y
+		y = r
+	return x
+
+
+static func _singleton_moves(tubes: Array, cap: int) -> Array:
+	var options: Array = []
+	for s in tubes.size():
+		var source: Array = tubes[s]
+		if source.size() != 1:
+			continue
+		for d in tubes.size():
+			if d == s or tubes[d].is_empty() or tubes[d].size() >= cap:
+				continue
+			if int(tubes[d].back()) == int(source[0]):
+				continue
+			options.append({"src": s, "dst": d})
+	return options
+
+
+static func _reverse_options(tubes: Array, cap: int, unit_only: bool = false, runs_only: bool = false) -> Array:
 	# A reverse step moves k of the top colour onto a tube whose top does not match.
 	# It is the exact inverse of a later legal pour, including the completed-tube lock.
 	# While any tube is still a finished block of one colour, only split those.
@@ -206,6 +279,8 @@ static func _reverse_options(tubes: Array, cap: int) -> Array:
 		if source.is_empty():
 			continue
 		var run := Water.top_run(source)
+		if runs_only and run < 2:
+			continue
 		var below := source.size() - run
 		for d in tubes.size():
 			if d == s:
@@ -228,7 +303,8 @@ static func _reverse_options(tubes: Array, cap: int) -> Array:
 				max_k = mini(max_k, source.size() - 1)
 			if max_k < 1:
 				continue
-			options.append({"src": s, "dst": d, "k": max_k})
+			var k := 1 if unit_only else max_k
+			options.append({"src": s, "dst": d, "k": k, "run": run})
 	return options
 
 

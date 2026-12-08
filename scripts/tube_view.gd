@@ -53,6 +53,15 @@ func _find_body() -> ColorRect:
 	return null
 
 
+func set_rain(amount: float, time_s: float) -> void:
+	if _body == null:
+		_body = _find_body()
+	if _body == null or _body.material == null:
+		return
+	_body.material.set_shader_parameter("rain_drops", amount)
+	_body.material.set_shader_parameter("rain_time", time_s)
+
+
 func _refresh_liquid() -> void:
 	if _body == null:
 		_body = _find_body()

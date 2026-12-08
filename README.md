@@ -1,6 +1,6 @@
 # Lumina Vials
 
-A portrait water-sort puzzle. Godot 4.7, GDScript, 2D. Android first.
+A portrait water-sort puzzle in ten elemental scenes. Godot 4.7, GDScript, 2D. Android first.
 
 Working title: **Lumina Vials**. The look is **Twilight Glass**: near-black indigo and navy, jewel-tone liquid, gold controls.
 
@@ -26,7 +26,11 @@ Helpers, along the bottom:
 
 Keyboard, for desktop: `U` undo, `E` extra tube, `R` restart, `H` hint, `P` patterns.
 
-Progress is stored in `user://luminavials.cfg` (level, board, undo stack, patterns).
+The beta has ten scenes of 50 levels (500 in all): Fire, Water, Sand, Snow, Rain, Forest, Autumn, Blossom, Aurora, and Galaxy. Each keeps the dark Twilight Glass look and adds a quiet ambience. A scene unlocks when the previous one is finished. Inside a scene, levels unlock one by one; finished levels stay replayable with stars. Continue on the home screen opens the next unplayed level.
+
+The first two levels of Fire are a short tutorial. Later boards are fully mixed: no two matching colours sit next to each other in a tube. Difficulty climbs through the scenes and levels off at twelve colours so the last worlds stay hard without adding new rules.
+
+Progress, stars, the in-progress board, and the patterns toggle are stored in `user://luminavials.cfg`.
 
 ## Run
 
@@ -44,7 +48,7 @@ The window opens at 450×800 and scales a 1080×1920 layout. Resize it to see th
 godot --headless --path . --script res://tools/test_game.gd
 ```
 
-The script checks pour rules, multi-step undo, the extra tube, win detection, hints, and that levels 1–300 are deterministic and solvable. A good run ends with:
+The script checks pour rules, multi-step undo, the extra tube, win detection, hints, unlocks and stars, the difficulty ramp, and that all 500 scene levels are deterministic, mixed, and solvable. A good run ends with:
 
 ```
 ALL CHECKS PASSED

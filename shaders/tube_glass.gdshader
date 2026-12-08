@@ -25,6 +25,8 @@ uniform vec2 light_dir = vec2(-0.55, -0.75);
 uniform float bubble_on = 0.0;
 uniform vec2 bubble_px = vec2(0.0);
 uniform float bubble_r = 6.0;
+uniform float rain_drops = 0.0;
+uniform float rain_time = 0.0;
 
 float sd_tube(vec2 px, float rad, float top_cut) {
 	vec2 d = px - vec2(u_cx, u_bottom);
@@ -241,6 +243,19 @@ void fragment() {
 	if (complete > 0.5) {
 		float gold = smoothstep(max(7.0, u_wall * 0.55), 0.4, abs(sd_o));
 		rgb = mix(rgb, vec3(1.0, 0.84, 0.42), gold * 0.55 * inside_outer);
+	}
+
+	if (rain_drops > 0.01 && cover > 0.2) {
+		float lane = floor(px.x / 26.0);
+		float lane_hash = fract(sin(lane * 17.13) * 43758.5);
+		float show_lane = step(0.62, lane_hash);
+		float slide = fract(rain_time * 0.12 + lane_hash);
+		float along = fract(px.y / max(u_size.y, 1.0) - slide);
+		vec2 drop_p = vec2(fract(px.x / 26.0) - 0.5, along - 0.18);
+		float drop = smoothstep(0.16, 0.02, length(drop_p * vec2(2.4, 7.0)));
+		float bead = drop * show_lane * rain_drops;
+		rgb = mix(rgb, vec3(0.82, 0.90, 1.0), bead * 0.65);
+		alpha = max(alpha, bead * 0.55);
 	}
 
 	float outer_aa = max(inside_outer, lip);

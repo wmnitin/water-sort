@@ -2,6 +2,7 @@ extends SceneTree
 
 const Water := preload("res://scripts/core/water_sort.gd")
 const Factory := preload("res://scripts/core/level_factory.gd")
+const Campaign := preload("res://scripts/core/campaign.gd")
 
 var _failed := 0
 
@@ -12,7 +13,9 @@ func _initialize() -> void:
 	_check("extra tube", _extra_tube())
 	_check("win detection", _win_detection())
 	_check("hint", _hint())
-	_check("levels 1-300", _levels())
+	_check("unlock and stars", _progress_rules())
+	_check("difficulty ramp", _ramp())
+	_check("levels 1-500", _levels())
 	if _failed == 0:
 		print("ALL CHECKS PASSED")
 		quit(0)
@@ -139,15 +142,18 @@ func _win_detection() -> bool:
 
 
 func _hint() -> bool:
-	for level in [1, 6, 18]:
-		var built: Dictionary = Factory.make(level)
+	var samples: Array = [[0, 1], [0, 8], [1, 10]]
+	for sample in samples:
+		var built: Dictionary = Factory.make(int(sample[0]), int(sample[1]))
+		if built.is_empty():
+			return false
 		var state := Water.duplicate_tubes(built["tubes"])
 		var cap := int(built["capacity"])
 		var guard := 0
-		while not Water.is_won(state, cap) and guard < 40:
+		while not Water.is_won(state, cap) and guard < 80:
 			var hint: Array = Factory.solve(state, cap, 20)
 			if hint.is_empty():
-				print("hint missing on level ", level, " after ", guard)
+				print("hint missing on ", sample, " after ", guard)
 				return false
 			var move: Dictionary = hint[0]
 			if Water.pour_amount(state, cap, int(move["src"]), int(move["dst"])) <= 0:
@@ -155,38 +161,121 @@ func _hint() -> bool:
 			Water.apply_pour(state, cap, int(move["src"]), int(move["dst"]))
 			guard += 1
 		if not Water.is_won(state, cap):
-			print("hint path did not win level ", level)
+			print("hint path did not win ", sample)
 			return false
 	return true
 
 
+func _progress_rules() -> bool:
+	var progress := {}
+	if not Campaign.is_scene_unlocked(progress, 0):
+		return false
+	if Campaign.is_scene_unlocked(progress, 1):
+		return false
+	if not Campaign.is_level_unlocked(progress, 0, 1):
+		return false
+	if Campaign.is_level_unlocked(progress, 0, 2):
+		return false
+	Campaign.record(progress, 0, 1, 1)
+	if Campaign.stars_of(progress, 0, 1) != 1:
+		return false
+	if not Campaign.is_level_unlocked(progress, 0, 2):
+		return false
+	Campaign.record(progress, 0, 1, 3)
+	Campaign.record(progress, 0, 1, 2)
+	if Campaign.stars_of(progress, 0, 1) != 3:
+		return false
+	if Campaign.total_completed(progress) != 1:
+		return false
+	var nxt := Campaign.next_unplayed(progress)
+	if nxt != Vector2i(0, 2):
+		return false
+	for level in Campaign.LEVELS_PER_SCENE:
+		Campaign.record(progress, 0, level + 1, 2)
+	if not Campaign.is_scene_unlocked(progress, 1):
+		return false
+	if Campaign.is_scene_unlocked(progress, 2):
+		return false
+	if Campaign.scene_completed(progress, 0) != 50:
+		return false
+	if Campaign.rate(10, 12) != 3:
+		return false
+	if Campaign.rate(14, 12) != 2:
+		return false
+	if Campaign.rate(40, 12) != 1:
+		return false
+	return true
+
+
+func _ramp() -> bool:
+	var prev_start := 0
+	var prev_end := 0
+	for scene in Campaign.SCENE_COUNT:
+		var start := int(Factory.difficulty(scene, 1)["colors"])
+		var end := int(Factory.difficulty(scene, 50)["colors"])
+		var ramp_start := start
+		if scene == 0:
+			if start != 3:
+				return false
+			ramp_start = int(Factory.difficulty(0, 3)["colors"])
+		if end < ramp_start:
+			print("scene ", scene, " ends below its start")
+			return false
+		var last := 0
+		for level in Campaign.LEVELS_PER_SCENE:
+			var colors := int(Factory.difficulty(scene, level + 1)["colors"])
+			if colors < last:
+				print("scene ", scene, " colour dip at ", level + 1)
+				return false
+			last = colors
+		if scene > 0:
+			if ramp_start < prev_start and ramp_start < 12:
+				print("scene ", scene, " start went backwards")
+				return false
+			if end < prev_end:
+				print("scene ", scene, " end went backwards")
+				return false
+			if scene <= 6 and ramp_start >= prev_end:
+				print("scene ", scene, " did not restart below the previous end")
+				return false
+		if scene >= 7 and (ramp_start != 12 or end != 12):
+			print("scene ", scene, " should sit on the top plateau")
+			return false
+		prev_start = ramp_start
+		prev_end = end
+	return true
+
+
 func _levels() -> bool:
-	var previous_colors := 0
-	for level in range(1, 301):
-		var first: Dictionary = Factory.make(level)
-		var second: Dictionary = Factory.make(level)
-		if first.is_empty() or second.is_empty():
-			print("level ", level, " did not generate")
-			return false
-		if str(first["tubes"]) != str(second["tubes"]):
-			print("level ", level, " is not deterministic")
-			return false
-		var cap := int(first["capacity"])
-		if Water.is_won(first["tubes"], cap):
-			print("level ", level, " generated already solved")
-			return false
-		var spec: Dictionary = Factory.difficulty(level)
-		if int(first["colors"]) != int(spec["colors"]):
-			print("level ", level, " colour count")
-			return false
-		if int(first["colors"]) < previous_colors:
-			print("level ", level, " difficulty went backwards")
-			return false
-		previous_colors = int(first["colors"])
-		var solution: Array = Factory.solve(first["tubes"], cap, int(first["steps"]) + 6)
-		if solution.is_empty() or not Factory._replay_wins(first["tubes"], cap, solution):
-			print("level ", level, " solver failed")
-			return false
-		if level % 50 == 0:
-			print("solved through level ", level)
+	for scene in Campaign.SCENE_COUNT:
+		for level in Campaign.LEVELS_PER_SCENE:
+			var number := level + 1
+			var first: Dictionary = Factory.make(scene, number)
+			var second: Dictionary = Factory.make(scene, number)
+			if first.is_empty() or second.is_empty():
+				print("scene ", scene, " level ", number, " did not generate")
+				return false
+			if str(first["tubes"]) != str(second["tubes"]):
+				print("scene ", scene, " level ", number, " is not deterministic")
+				return false
+			var cap := int(first["capacity"])
+			if Water.is_won(first["tubes"], cap):
+				print("scene ", scene, " level ", number, " generated already solved")
+				return false
+			var spec: Dictionary = Factory.difficulty(scene, number)
+			if int(first["colors"]) != int(spec["colors"]):
+				return false
+			var tutorial: bool = scene == 0 and number <= 2
+			var touches: int = Factory.adjacency(first["tubes"])
+			if tutorial:
+				if touches <= 0:
+					print("tutorial scene ", scene, " level ", number, " was already fully split")
+					return false
+			elif touches != 0:
+				print("scene ", scene, " level ", number, " adjacency ", touches)
+				return false
+			if not Factory._replay_wins(first["tubes"], cap, first["known"]):
+				print("scene ", scene, " level ", number, " solver path failed")
+				return false
+		print("solved scene ", scene + 1)
 	return true

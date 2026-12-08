@@ -55,36 +55,44 @@ static func _alpha(kind: String, p: Vector2) -> float:
 		"hint":
 			return _hint(p)
 		"extra":
-			return maxf(_vial(p, Vector2(44, 66), 15.0), _plus(p, Vector2(102, 100), 14.0, 4.4))
+			return maxf(_vial(p, Vector2(46, 70), 22.0), _plus(p, Vector2(100, 96), 18.0, 6.5))
 		"vial":
-			return _vial(p, Vector2(64, 68), 16.0)
+			return _vial(p, Vector2(64, 70), 22.0)
 		"patterns":
 			return _patterns(p)
+		"home":
+			return _home(p)
+		"lock":
+			return _lock(p)
 		"badge":
-			return _fill_circle(p, Vector2(64, 64), 52.0)
+			return _fill_circle(p, Vector2(64, 64), 54.0)
 		_:
 			return 0.0
 
 
 static func _undo(p: Vector2) -> float:
-	var pts: Array[Vector2] = []
-	for i in 30:
-		var a := lerpf(0.85, 4.85, float(i) / 29.0)
-		pts.append(Vector2(68, 66) + Vector2(cos(a), sin(a)) * 32.0)
-	var stroke := _stroke(p, pts, 6.2)
-	return maxf(stroke, _arrow_head(p, pts))
+	# A hooked arrow pointing left. Not a circle, so it doesn't read as restart.
+	var pts: Array[Vector2] = [
+		Vector2(100, 86), Vector2(100, 46), Vector2(34, 46),
+	]
+	var stroke := _stroke(p, pts, 16.0)
+	var tip := Vector2(34, 46)
+	var head := _triangle(p, tip + Vector2(-4, 0), tip + Vector2(22, -16), tip + Vector2(22, 16))
+	return maxf(stroke, head)
 
 
 static func _restart(p: Vector2) -> float:
+	# A near-complete ring with an arrowhead: a reload loop, not a left hook.
 	var pts: Array[Vector2] = []
-	for i in 34:
-		var a := lerpf(0.55, 5.55, float(i) / 33.0)
-		pts.append(Vector2(64, 64) + Vector2(cos(a), sin(a)) * 30.0)
-	return maxf(_stroke(p, pts, 6.0), _arrow_head(p, pts))
+	for i in 28:
+		var a := lerpf(0.7, 5.5, float(i) / 27.0)
+		pts.append(Vector2(64, 66) + Vector2(cos(a), sin(a)) * 36.0)
+	var stroke := _stroke(p, pts, 16.0)
+	return maxf(stroke, _arrow_head(p, pts))
 
 
 static func _hint(p: Vector2) -> float:
-	var bulb := _fill_circle(p, Vector2(64, 52), 22.0)
+	var bulb := _fill_circle(p, Vector2(64, 50), 26.0)
 	var neck := 0.0
 	if p.x > 52.0 and p.x < 76.0 and p.y > 70.0 and p.y < 86.0:
 		neck = 1.0
@@ -98,13 +106,13 @@ static func _hint(p: Vector2) -> float:
 		Vector2(64, 28), Vector2(40, 40), Vector2(88, 40), Vector2(38, 58), Vector2(90, 58)
 	]
 	for i in tips.size():
-		rays = maxf(rays, _band(_dist_seg(p, roots[i], tips[i]), 3.0))
+		rays = maxf(rays, _band(_dist_seg(p, roots[i], tips[i]), 5.0))
 	return maxf(bulb, maxf(neck, rays))
 
 
 static func _patterns(p: Vector2) -> float:
 	var inside := _fill_circle(p, Vector2(64, 64), 40.0)
-	var stripe := _band(absf(fmod(p.x + p.y + 80.0, 16.0) - 8.0), 2.6)
+	var stripe := _band(absf(fmod(p.x + p.y + 80.0, 18.0) - 9.0), 4.2)
 	return inside * stripe
 
 
@@ -127,6 +135,32 @@ static func _plus(p: Vector2, c: Vector2, arm: float, thick: float) -> float:
 	if absf(p.y - c.y) <= arm and absf(p.x - c.x) <= thick:
 		h = 1.0
 	return h
+
+
+static func _home(p: Vector2) -> float:
+	var roof := _triangle(p, Vector2(64, 18), Vector2(18, 62), Vector2(110, 62))
+	var body := 0.0
+	if p.x > 40.0 and p.x < 88.0 and p.y > 58.0 and p.y < 108.0:
+		body = 1.0
+	var door := 0.0
+	if p.x > 54.0 and p.x < 74.0 and p.y > 78.0 and p.y < 108.0:
+		door = 1.0
+	return clampf(maxf(roof, body) - door, 0.0, 1.0)
+
+
+static func _lock(p: Vector2) -> float:
+	var body := 0.0
+	if p.x > 34.0 and p.x < 94.0 and p.y > 58.0 and p.y < 108.0:
+		body = 1.0
+	var shackle := _ring_arc(p, Vector2(64, 58), 22.0, 8.0)
+	# Keep only the upper half of the shackle.
+	if p.y > 60.0:
+		shackle = 0.0
+	return maxf(body, shackle)
+
+
+static func _ring_arc(p: Vector2, c: Vector2, radius: float, thick: float) -> float:
+	return _band(absf(p.distance_to(c) - radius), thick * 0.5)
 
 
 static func _check_mark(p: Vector2) -> float:
