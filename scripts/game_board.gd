@@ -66,9 +66,11 @@ var _vibration := true
 var _music_player: AudioStreamPlayer
 var _splash_layer: CanvasLayer
 var _splash_root: Control
+var _splash_tween: Tween
 var _settings_layer: CanvasLayer
 var _preview_scene := -1
 var _preview_level := 1
+var _splash_id := "classic"
 
 
 func _ready() -> void:
@@ -137,10 +139,33 @@ func _process(_delta: float) -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if not _capturing:
+			_on_system_back()
+		return
 	if _capturing:
 		return
 	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED:
 		_save()
+
+
+func _on_system_back() -> void:
+	if _splash_layer:
+		_close_splash()
+		_show_home()
+		_sync_music()
+		return
+	if _settings_layer:
+		_hide_settings()
+		return
+	if _win_layer:
+		_hide_win()
+		_show_home()
+		return
+	if _mode == "grid" or _mode == "play":
+		_on_home()
+		return
+	get_tree().quit()
 
 
 func _start_level(scene: int, level: int, keep_moves: bool) -> void:
@@ -239,7 +264,9 @@ func _animate_pour(src: int, dst: int) -> void:
 	var final_pos: Vector2 = mouth + Vector2(dir * 8.0, -62.0) - lip.rotated(tilt)
 	src_view.rotation = 0.0
 	src_view.z_index = 6
-	await _glide(src_view, final_pos, tilt, 0.34)
+	if not await _glide(src_view, final_pos, tilt, 0.34):
+		_busy = false
+		return
 
 	var stream = StreamScript.new()
 	add_child(stream)
@@ -247,6 +274,10 @@ func _animate_pour(src: int, dst: int) -> void:
 	var elapsed := 0.0
 	var grabbed := false
 	while elapsed < duration:
+		if _mode != "play" or not is_instance_valid(src_view) or not is_instance_valid(dst_view):
+			stream.queue_free()
+			_busy = false
+			return
 		var p := clampf(elapsed / duration, 0.0, 1.0)
 		_show_flow(src, dst, before, color, amount, p)
 		src_view.rotation = tilt
@@ -261,6 +292,9 @@ func _animate_pour(src: int, dst: int) -> void:
 		await get_tree().process_frame
 		elapsed += get_process_delta_time()
 	stream.queue_free()
+	if _mode != "play":
+		_busy = false
+		return
 	_show_flow(src, dst, before, color, amount, 1.0)
 
 	var landed: bool = _model.is_complete_index(dst)
@@ -268,7 +302,9 @@ func _animate_pour(src: int, dst: int) -> void:
 	if landed:
 		_play(_sfx.complete_stream)
 		_buzz(36)
-	await _glide(src_view, _slots[src], 0.0, 0.28)
+	if not await _glide(src_view, _slots[src], 0.0, 0.28):
+		_busy = false
+		return
 	src_view.z_index = 1
 	src_view.rotation = 0.0
 	_selected = -1
@@ -278,6 +314,9 @@ func _animate_pour(src: int, dst: int) -> void:
 	_save()
 	if _model.is_win():
 		await get_tree().create_timer(0.45).timeout
+		if _mode != "play":
+			_busy = false
+			return
 		_play(_sfx.win_stream)
 		_buzz(55)
 		_show_win()
@@ -296,19 +335,26 @@ func _show_flow(src: int, dst: int, before: Array, color: int, amount: int, p: f
 	)
 
 
-func _glide(view, target: Vector2, rotation_to: float, duration: float) -> void:
+func _glide(view, target: Vector2, rotation_to: float, duration: float) -> bool:
+	if not is_instance_valid(view) or _mode != "play":
+		return false
 	var from: Vector2 = view.position
 	var rot_from: float = view.rotation
 	var elapsed := 0.0
 	while elapsed < duration:
+		if not is_instance_valid(view) or _mode != "play":
+			return false
 		var e := _ease(elapsed / duration)
 		view.position = from.lerp(target, e)
 		view.rotation = lerpf(rot_from, rotation_to, e)
 		view.sync(view.layers, view.complete, view.selected, _patterns)
 		await get_tree().process_frame
 		elapsed += get_process_delta_time()
+	if not is_instance_valid(view):
+		return false
 	view.position = target
 	view.rotation = rotation_to
+	return true
 	view.sync(view.layers, view.complete, view.selected, _patterns)
 
 
@@ -868,6 +914,7 @@ func _save() -> void:
 	cfg.set_value("meta", "sound", _sound)
 	cfg.set_value("meta", "music", _music)
 	cfg.set_value("meta", "vibration", _vibration)
+	cfg.set_value("meta", "splash", _splash_id)
 	for star_key in _progress.keys():
 		cfg.set_value("stars", str(star_key), int(_progress[star_key]))
 	if not _session.is_empty():
@@ -892,6 +939,7 @@ func _load_save() -> void:
 	_sound = bool(cfg.get_value("meta", "sound", true))
 	_music = bool(cfg.get_value("meta", "music", true))
 	_vibration = bool(cfg.get_value("meta", "vibration", true))
+	_splash_id = str(cfg.get_value("meta", "splash", "classic"))
 	_progress = {}
 	if cfg.has_section("stars"):
 		for star_key in cfg.get_section_keys("stars"):
@@ -1216,16 +1264,46 @@ func _gloss_texture(width: int, height: int, base: Color) -> Texture2D:
 
 
 func _show_splash() -> void:
+	var choice := _active_splash()
+	if choice == "classic":
+		_show_classic_splash()
+		return
+	_show_proto_splash(choice)
+
+
+func _active_splash() -> String:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--splash="):
+			var picked := arg.trim_prefix("--splash=")
+			if picked in ["classic", "a", "b", "c", "d"]:
+				return picked
+	if _splash_id in ["classic", "a", "b", "c", "d"]:
+		return _splash_id
+	return "classic"
+
+
+func _show_classic_splash() -> void:
 	_build_splash(0.04)
 	var tube = _splash_root.get_node("Tube")
-	var tween := create_tween()
-	tween.tween_method(func(value: float) -> void: tube.amount = value, 0.04, 1.0, 1.25)
-	tween.tween_interval(0.15)
-	tween.tween_property(_splash_root, "modulate:a", 0.0, 0.35)
-	tween.finished.connect(_finish_splash)
+	_splash_tween = create_tween()
+	_splash_tween.tween_method(func(value: float) -> void: tube.amount = value, 0.04, 1.0, 1.25)
+	_splash_tween.tween_interval(0.15)
+	_splash_tween.tween_property(_splash_root, "modulate:a", 0.0, 0.35)
+	_splash_tween.finished.connect(_finish_splash)
 
 
-func _build_splash(fill: float) -> void:
+func _show_proto_splash(id: String) -> void:
+	_build_splash(0.0, false)
+	var packed: PackedScene = load("res://scenes/splash_%s.tscn" % id)
+	var node := packed.instantiate()
+	_splash_root.add_child(node)
+	_splash_tween = create_tween()
+	_splash_tween.tween_method(func(t: float) -> void: node.set_clock(t), 0.0, 1.5, 1.5)
+	_splash_tween.tween_property(_splash_root, "modulate:a", 0.0, 0.28)
+	_splash_tween.finished.connect(_finish_splash)
+
+
+func _build_splash(fill: float, with_mark: bool = true) -> void:
 	if _splash_layer:
 		_splash_layer.queue_free()
 	_splash_layer = CanvasLayer.new()
@@ -1240,6 +1318,8 @@ func _build_splash(fill: float) -> void:
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_splash_root.add_child(backdrop)
+	if not with_mark:
+		return
 	var title := _outlined(_splash_root, "Lumina Vials", Vector2(40, 430), Vector2(1000, 100), 72, TEXT)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var tube := SplashScript.new()
@@ -1265,6 +1345,9 @@ func _show_splash_still(fill: float) -> void:
 
 
 func _close_splash() -> void:
+	if _splash_tween and _splash_tween.is_valid():
+		_splash_tween.kill()
+	_splash_tween = null
 	if _splash_layer:
 		_splash_layer.queue_free()
 		_splash_layer = null
@@ -1285,8 +1368,8 @@ func _show_settings() -> void:
 	)
 	_settings_layer.add_child(dim)
 	var panel := Panel.new()
-	panel.position = Vector2(110, 480)
-	panel.size = Vector2(860, 820)
+	panel.position = Vector2(110, 420)
+	panel.size = Vector2(860, 900)
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	var card := StyleBoxFlat.new()
 	card.bg_color = Color("121826")
@@ -1300,7 +1383,8 @@ func _show_settings() -> void:
 	_setting_row(panel, 180, "Sound", _sound, _on_sound)
 	_setting_row(panel, 320, "Music", _music, _on_music)
 	_setting_row(panel, 460, "Vibration", _vibration, _on_vibration)
-	var close := _gloss_button(panel, Rect2(130, 640, 600, 128), "Close", "", ACCENT)
+	_splash_choice_row(panel, 580)
+	var close := _gloss_button(panel, Rect2(130, 700, 600, 120), "Close", "", ACCENT)
 	close.pressed.connect(_hide_settings)
 
 
@@ -1335,6 +1419,50 @@ func _setting_row(parent: Node, y: float, caption: String, on: bool, handler: Ca
 		handler.call(pressed)
 	)
 	parent.add_child(pill)
+
+
+func _splash_choice_row(parent: Node, y: float) -> void:
+	var name := _label(parent, "Splash", Vector2(56, y), Vector2(280, 88), 36, TEXT)
+	name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var button := Button.new()
+	button.position = Vector2(360, y + 8)
+	button.size = Vector2(420, 72)
+	button.focus_mode = Control.FOCUS_NONE
+	button.text = _splash_label(_splash_id)
+	button.add_theme_font_size_override("font_size", 28)
+	button.add_theme_color_override("font_color", TEXT)
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color("1C2638")
+	box.border_color = Color(1, 1, 1, 0.16)
+	box.set_border_width_all(2)
+	box.set_corner_radius_all(36)
+	button.add_theme_stylebox_override("normal", box)
+	button.add_theme_stylebox_override("hover", box)
+	button.add_theme_stylebox_override("pressed", box)
+	button.pressed.connect(_cycle_splash.bind(button))
+	parent.add_child(button)
+
+
+func _splash_label(id: String) -> String:
+	match id:
+		"a":
+			return "A  Pour"
+		"b":
+			return "B  Shatter"
+		"c":
+			return "C  Orbit"
+		"d":
+			return "D  Twilight"
+		_:
+			return "Classic"
+
+
+func _cycle_splash(button: Button) -> void:
+	var order: Array[String] = ["classic", "a", "b", "c", "d"]
+	var index := order.find(_splash_id)
+	_splash_id = order[(index + 1) % order.size()]
+	button.text = _splash_label(_splash_id)
+	_save()
 
 
 func _on_sound(on: bool) -> void:
@@ -1555,6 +1683,12 @@ func _first_pour() -> Vector2i:
 func _run_shots() -> void:
 	await _frames(2)
 	var names: Array[String] = ["fire", "water", "sand", "snow", "rain", "forest", "autumn", "blossom", "aurora", "galaxy"]
+	if "--splash-lab" in OS.get_cmdline_user_args():
+		await _splash_lab()
+		return
+	if "--play" in OS.get_cmdline_user_args():
+		await _play_qa_shots(names)
+		return
 	if "--home" in OS.get_cmdline_user_args():
 		_show_splash_still(0.55)
 		await _frames(4)
@@ -1606,6 +1740,127 @@ func _run_shots() -> void:
 	_grab("twilight-early")
 	print("SHOTS DONE")
 	get_tree().quit()
+
+
+func _splash_lab() -> void:
+	var ids: Array[String] = ["a", "b", "c", "d"]
+	for id in ids:
+		var layer := CanvasLayer.new()
+		layer.layer = 40
+		add_child(layer)
+		var node := (load("res://scenes/splash_%s.tscn" % id) as PackedScene).instantiate()
+		layer.add_child(node)
+		await _frames(4)
+		var dir := "/tmp/splash-%s" % id
+		DirAccess.make_dir_recursive_absolute(dir)
+		for i in 15:
+			node.set_clock(float(i) * 0.1)
+			await _frames(2)
+			_save_frame(dir.path_join("frame_%02d.png" % i))
+		layer.queue_free()
+		await _frames(1)
+	print("SPLASH LAB DONE")
+	get_tree().quit()
+
+
+func _save_frame(path: String) -> void:
+	var image := get_viewport().get_texture().get_image()
+	if image == null:
+		print("FRAME EMPTY ", path)
+		return
+	if image.get_width() != 1080 or image.get_height() != 1920:
+		if image.get_width() >= 1080 and image.get_height() >= 1920:
+			var x := (image.get_width() - 1080) >> 1
+			var y := (image.get_height() - 1920) >> 1
+			image = image.get_region(Rect2i(x, y, 1080, 1920))
+		else:
+			image.resize(1080, 1920, Image.INTERPOLATE_LANCZOS)
+	var err := image.save_png(path)
+	print("FRAME ", path, " err", err)
+
+
+func _play_qa_shots(names: Array[String]) -> void:
+	_qa_rules()
+	_start_level(0, 12, false)
+	var opening := _first_pour()
+	if opening.x < 0:
+		print("QA FAIL no opening pour")
+	else:
+		_animate_pour(opening.x, opening.y)
+		await _frames(4)
+		_on_system_back()
+		await _frames(10)
+		print("QA pour-cancel busy=", _busy, " mode=", _mode)
+	for scene in names.size():
+		_place_mid_puzzle(scene, 12, 3)
+		await _frames(6)
+		_grab("play-%s" % names[scene])
+	_start_level(0, 1, false)
+	var tutorial: Dictionary = Factory.make(0, 1)
+	for move in tutorial["known"]:
+		_model.pour(int(move["src"]), int(move["dst"]))
+		_moves += 1
+	_relayout()
+	_refresh_hud()
+	_show_win()
+	await _frames(4)
+	_grab("play-win")
+	for level in 8:
+		CampaignScript.record(_progress, 0, level + 1, 3)
+	_show_picker(0)
+	await _frames(4)
+	_grab("play-picker")
+	print("SHOTS DONE")
+	get_tree().quit()
+
+
+func _qa_rules() -> void:
+	_start_level(0, 10, false)
+	var before := WaterSortScript.duplicate_tubes(_model.tubes)
+	var bad := 0
+	for src in _model.tubes.size():
+		for dst in _model.tubes.size():
+			if _model.can_pour(src, dst) == 0:
+				bad += 1
+				if _model.pour(src, dst)["ok"]:
+					print("QA FAIL invalid pour applied")
+					return
+	if _model.tubes != before:
+		print("QA FAIL invalid pour mutated")
+		return
+	var legal := _first_pour()
+	if legal.x < 0 or not _model.pour(legal.x, legal.y)["ok"]:
+		print("QA FAIL legal pour")
+		return
+	if not _model.undo() or _model.tubes != before:
+		print("QA FAIL undo")
+		return
+	if not _model.add_extra_tube() or _model.tubes.size() != before.size() + 1 or _model.extra_left != 0:
+		print("QA FAIL extra")
+		return
+	_model.restart()
+	if _model.tubes != before or _model.extra_left != 1 or not _model.undo_stack.is_empty():
+		print("QA FAIL restart")
+		return
+	var hint: Array = Factory.solve(_model.tubes, _model.capacity)
+	if hint.is_empty():
+		print("QA FAIL hint")
+		return
+	print("QA rules ok invalid_checks=", bad, " hint=", hint[0])
+
+
+func _place_mid_puzzle(scene: int, level: int, steps: int) -> void:
+	_start_level(scene, level, false)
+	var built: Dictionary = Factory.make(scene, level)
+	var known: Array = built["known"]
+	var count := mini(steps, known.size())
+	for i in count:
+		var move: Dictionary = known[i]
+		_model.pour(int(move["src"]), int(move["dst"]))
+		_moves += 1
+	_selected = -1
+	_relayout()
+	_refresh_hud()
 
 
 func _frames(count: int) -> void:
