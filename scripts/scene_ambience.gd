@@ -6,6 +6,7 @@ const WASH := preload("res://shaders/ambience.gdshader")
 
 var _wash: ColorRect
 var _particles: GPUParticles2D
+var _front: GPUParticles2D
 var _dot: Texture2D
 var _streak: Texture2D
 
@@ -33,6 +34,14 @@ func show_scene(def: Dictionary) -> void:
 			_particles = _field(22, 7.5, Vector3(0.35, 1, 0), 22.0, 10.0, 26.0, Vector3(0, 8, 0), 0.22, 0.42, Color(1.0, 0.72, 0.84, 0.65), false)
 		"galaxy":
 			_particles = _field(40, 10.0, Vector3(0, 0, 0), 4.0, 0.0, 2.0, Vector3(0, 0, 0), 0.05, 0.12, Color(1, 1, 1, 0.8), false)
+	_front = _front_field(kind)
+
+
+func claim_front(parent: Node) -> void:
+	if _front == null or not is_instance_valid(_front):
+		return
+	_front.reparent(parent)
+	_front.z_index = 6
 
 
 func clear_scene() -> void:
@@ -73,17 +82,45 @@ func _add_wash(kind: String, def: Dictionary) -> void:
 	add_child(_wash)
 
 
-func _field(amount: int, life: float, direction: Vector3, spread: float, speed_min: float, speed_max: float, gravity: Vector3, scale_min: float, scale_max: float, color: Color, streak: bool) -> GPUParticles2D:
+func _front_field(kind: String) -> GPUParticles2D:
+	var at := Vector2(540, 900)
+	var box := Vector2(340, 240)
+	match kind:
+		"fire":
+			return _field(14, 5.5, Vector3(0, -1, 0), 18.0, 18.0, 48.0, Vector3(0, -12, 0), 0.1, 0.24, Color(1.0, 0.62, 0.2, 0.75), false, at, box)
+		"water":
+			return _field(10, 6.5, Vector3(0, -1, 0), 10.0, 8.0, 18.0, Vector3(0, -6, 0), 0.14, 0.3, Color(0.8, 0.94, 1.0, 0.45), false, at, box)
+		"sand":
+			return _field(16, 3.2, Vector3(1, 0.08, 0), 30.0, 24.0, 70.0, Vector3(0, 8, 0), 0.05, 0.12, Color(0.9, 0.74, 0.42, 0.5), false, at, box)
+		"snow":
+			return _field(16, 8.0, Vector3(0.12, 1, 0), 12.0, 8.0, 20.0, Vector3(0, 6, 0), 0.1, 0.22, Color(0.96, 0.98, 1.0, 0.7), false, at, box)
+		"rain":
+			return _field(24, 1.15, Vector3(0.18, 1, 0), 8.0, 220.0, 360.0, Vector3(0, 40, 0), 0.3, 0.48, Color(0.8, 0.88, 1.0, 0.4), true, at, Vector2(380, 280))
+		"forest":
+			return _field(8, 7.0, Vector3(0.2, -0.15, 0), 25.0, 6.0, 14.0, Vector3(0, 0, 0), 0.18, 0.34, Color(0.85, 1.0, 0.5, 0.8), false, at, box)
+		"autumn":
+			return _field(10, 6.0, Vector3(0.55, 1, 0), 24.0, 14.0, 32.0, Vector3(0, 12, 0), 0.22, 0.4, Color(0.95, 0.5, 0.16, 0.75), false, at, box)
+		"blossom":
+			return _field(12, 7.5, Vector3(0.35, 1, 0), 20.0, 8.0, 18.0, Vector3(0, 8, 0), 0.18, 0.34, Color(1.0, 0.75, 0.86, 0.7), false, at, box)
+		"aurora":
+			return _field(14, 9.0, Vector3(0.2, -0.15, 0), 36.0, 4.0, 14.0, Vector3(0, -3, 0), 0.08, 0.18, Color(0.7, 1.0, 0.85, 0.55), false, at + Vector2(0, -30), box)
+		"galaxy":
+			return _field(18, 10.0, Vector3(0, 0, 0), 8.0, 0.0, 3.0, Vector3(0, 0, 0), 0.05, 0.12, Color(1, 1, 1, 0.85), false, at, box)
+		_:
+			return null
+
+
+func _field(amount: int, life: float, direction: Vector3, spread: float, speed_min: float, speed_max: float, gravity: Vector3, scale_min: float, scale_max: float, color: Color, streak: bool, at: Vector2 = Vector2(540, 960), extents: Vector2 = Vector2(560, 980)) -> GPUParticles2D:
 	var particles := GPUParticles2D.new()
 	particles.amount = amount
 	particles.lifetime = life
 	particles.preprocess = 2.0
 	particles.visibility_rect = Rect2(-200, -200, 1480, 2320)
-	particles.position = Vector2(540, 960)
+	particles.position = at
 	particles.texture = _streak_tex() if streak else _dot_tex()
 	var material := ParticleProcessMaterial.new()
 	material.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	material.emission_box_extents = Vector3(560, 980, 1)
+	material.emission_box_extents = Vector3(extents.x, extents.y, 1)
 	material.direction = direction
 	material.spread = spread
 	material.initial_velocity_min = speed_min
@@ -124,6 +161,9 @@ func _streak_tex() -> Texture2D:
 
 
 func _clear() -> void:
+	if _front and is_instance_valid(_front):
+		_front.queue_free()
+	_front = null
 	for child in get_children():
 		child.queue_free()
 	_wash = null

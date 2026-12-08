@@ -3,7 +3,8 @@
 Original work for Lumina Vials:
 
 - Glass vials, liquid, pour stream, background, confetti, and UI icons are procedural shaders and runtime drawing.
-- Select, pour, complete, and win sounds are synthesised in `scripts/audio/procedural_sfx.gd`. No sampled audio.
+- The ten home-screen islands in `assets/islands/` are original project art, generated for Lumina Vials. They are not taken from another game or asset pack.
+- Select, pour, complete, and win sounds are synthesised in `scripts/audio/procedural_sfx.gd`. No sampled audio. A short music loop is synthesised the same way.
 
 No art, audio, names, or level lists were taken from existing water-sort games.
 

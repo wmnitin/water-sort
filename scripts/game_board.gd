@@ -1066,15 +1066,17 @@ func _build_home(layer: CanvasLayer, focus: Vector2i) -> void:
 	var progress := _label(layer, "%d / %d" % [done, CampaignScript.LEVELS_PER_SCENE], Vector2(40, 318), Vector2(1000, 40), 28, MUTED)
 	progress.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var island := IslandScript.new()
-	island.position = Vector2(40, 390)
-	island.size = Vector2(1000, 980)
-	island.pivot_offset = island.size * 0.5
-	island.scale = Vector2(2.45, 2.45)
+	island.position = Vector2(20, 348)
+	island.size = Vector2(1040, 1180)
+	island.z_index = 1
 	island.show_scene(focus.x)
 	layer.add_child(island)
+	if _ambience:
+		_ambience.claim_front(layer)
 	var hit := Button.new()
-	hit.position = Vector2(40, 420)
-	hit.size = Vector2(1000, 1040)
+	hit.position = Vector2(30, 400)
+	hit.size = Vector2(1020, 1080)
+	hit.z_index = 2
 	hit.focus_mode = Control.FOCUS_NONE
 	var empty := StyleBoxEmpty.new()
 	hit.add_theme_stylebox_override("normal", empty)
@@ -1082,9 +1084,8 @@ func _build_home(layer: CanvasLayer, focus: Vector2i) -> void:
 	hit.add_theme_stylebox_override("pressed", empty)
 	hit.pressed.connect(_show_picker.bind(focus.x))
 	layer.add_child(hit)
-	var fill: Color = mood["accent"].lightened(0.22)
-	var ink := Color("1A140C") if fill.get_luminance() > 0.42 else TEXT
-	var start := _gloss_button(layer, Rect2(120, 1560, 840, 196), "START", str(mood["name"]), fill, ink)
+	var start := _gloss_button(layer, Rect2(110, 1548, 860, 200), "START", str(mood["name"]), mood["accent"])
+	start.z_index = 8
 	start.pressed.connect(_on_continue)
 
 
@@ -1128,40 +1129,90 @@ func _outlined(parent: Node, text: String, pos: Vector2, box_size: Vector2, font
 	return label
 
 
-func _gloss_button(parent: Node, rect: Rect2, title: String, subtitle: String, fill: Color, ink: Color) -> Button:
+func _gloss_button(parent: Node, rect: Rect2, title: String, subtitle: String, accent: Color) -> Button:
+	var base := accent
+	var guard := 0
+	while base.get_luminance() > 0.32 and guard < 10:
+		base = base.darkened(0.08)
+		guard += 1
 	var button := Button.new()
 	button.position = rect.position
 	button.size = rect.size
 	button.focus_mode = Control.FOCUS_NONE
-	var box := StyleBoxFlat.new()
-	box.bg_color = fill
-	box.set_corner_radius_all(48)
-	box.shadow_color = Color(fill.r, fill.g, fill.b, 0.35)
-	box.shadow_size = 22
-	box.shadow_offset = Vector2(0, 8)
-	var pressed := box.duplicate()
-	pressed.bg_color = fill.darkened(0.08)
-	button.add_theme_stylebox_override("normal", box)
-	button.add_theme_stylebox_override("hover", box)
+	button.pivot_offset = rect.size * 0.5
+	var normal := _gloss_style(int(rect.size.x), int(rect.size.y), base)
+	var pressed := _gloss_style(int(rect.size.x), int(rect.size.y), base.darkened(0.14))
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", normal)
 	button.add_theme_stylebox_override("pressed", pressed)
 	parent.add_child(button)
-	var shine := Panel.new()
-	shine.position = Vector2(36, 16)
-	shine.size = Vector2(rect.size.x - 72, rect.size.y * 0.42)
-	shine.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var gloss := StyleBoxFlat.new()
-	gloss.bg_color = Color(1, 1, 1, 0.28)
-	gloss.corner_radius_top_left = 32
-	gloss.corner_radius_top_right = 32
-	gloss.corner_radius_bottom_left = 20
-	gloss.corner_radius_bottom_right = 20
-	shine.add_theme_stylebox_override("panel", gloss)
-	button.add_child(shine)
-	var heading := _label(button, title, Vector2(0, 28), Vector2(rect.size.x, 78), 64, ink)
+	var heading := _outlined(button, title, Vector2(0, 18), Vector2(rect.size.x, 96), 68, Color.WHITE)
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var sub := _label(button, subtitle, Vector2(0, 112), Vector2(rect.size.x, 40), 26, Color(ink, 0.72))
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if subtitle != "":
+		var sub := _label(button, subtitle, Vector2(0, 118), Vector2(rect.size.x, 42), 26, Color(1, 1, 1, 0.88))
+		sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	button.button_down.connect(_press_gloss.bind(button, true))
+	button.button_up.connect(_press_gloss.bind(button, false))
 	return button
+
+
+func _press_gloss(button: Button, down: bool) -> void:
+	if button.has_meta("press_tween"):
+		var old: Variant = button.get_meta("press_tween")
+		if old is Tween and (old as Tween).is_valid():
+			(old as Tween).kill()
+	var tween := button.create_tween()
+	button.set_meta("press_tween", tween)
+	var target := Vector2(0.96, 0.96) if down else Vector2.ONE
+	tween.tween_property(button, "scale", target, 0.08 if down else 0.14).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+
+func _gloss_style(width: int, height: int, base: Color) -> StyleBoxTexture:
+	var style := StyleBoxTexture.new()
+	style.texture = _gloss_texture(width, height, base)
+	var radius := 56
+	style.texture_margin_left = radius
+	style.texture_margin_right = radius
+	style.texture_margin_top = radius
+	style.texture_margin_bottom = radius
+	return style
+
+
+func _gloss_texture(width: int, height: int, base: Color) -> Texture2D:
+	var image := Image.create(width, height, false, Image.FORMAT_RGBA8)
+	var top := base.lightened(0.22)
+	var mid := base
+	var bottom := base.darkened(0.28)
+	var lip := base.darkened(0.48)
+	var radius := 56.0
+	var half := Vector2(width, height) * 0.5
+	for y in height:
+		var t := float(y) / float(maxi(height - 1, 1))
+		var col := top.lerp(mid, clampf(t / 0.42, 0.0, 1.0))
+		if t > 0.42:
+			col = mid.lerp(bottom, (t - 0.42) / 0.58)
+		if t > 0.82:
+			col = col.lerp(lip, (t - 0.82) / 0.18)
+		var shine := 0.0
+		if t > 0.06 and t < 0.40:
+			shine = 1.0 - clampf(absf(t - 0.2) / 0.18, 0.0, 1.0)
+		for x in width:
+			var px := Vector2(float(x) + 0.5, float(y) + 0.5)
+			var q := (px - half).abs() - half + Vector2(radius, radius)
+			var outside := Vector2(maxf(q.x, 0.0), maxf(q.y, 0.0)).length()
+			var sd := minf(maxf(q.x, q.y), 0.0) + outside - radius
+			var alpha := 1.0
+			if sd > 1.4:
+				continue
+			if sd > -1.4:
+				alpha = clampf(1.0 - (sd + 1.4) / 2.8, 0.0, 1.0)
+			var painted := col
+			var band := 1.0 - clampf(absf((float(x) / float(width)) - 0.5) * 1.7, 0.0, 1.0)
+			if shine > 0.0:
+				painted = painted.lerp(Color.WHITE, shine * band * 0.55)
+			painted.a = alpha
+			image.set_pixel(x, y, painted)
+	return ImageTexture.create_from_image(image)
 
 
 func _show_splash() -> void:
@@ -1249,7 +1300,7 @@ func _show_settings() -> void:
 	_setting_row(panel, 180, "Sound", _sound, _on_sound)
 	_setting_row(panel, 320, "Music", _music, _on_music)
 	_setting_row(panel, 460, "Vibration", _vibration, _on_vibration)
-	var close := _solid_button(panel, Rect2(140, 640, 580, 120), "Close", "")
+	var close := _gloss_button(panel, Rect2(130, 640, 600, 128), "Close", "", ACCENT)
 	close.pressed.connect(_hide_settings)
 
 
@@ -1503,17 +1554,23 @@ func _first_pour() -> Vector2i:
 
 func _run_shots() -> void:
 	await _frames(2)
+	var names: Array[String] = ["fire", "water", "sand", "snow", "rain", "forest", "autumn", "blossom", "aurora", "galaxy"]
 	if "--home" in OS.get_cmdline_user_args():
 		_show_splash_still(0.55)
 		await _frames(4)
 		_grab("splash")
 		_close_splash()
-		for level in 36:
-			CampaignScript.record(_progress, 0, level + 1, 3)
-		_preview_scene = -1
+		var levels: Array[int] = [37, 8, 15, 18, 4, 22, 11, 9, 27, 7]
+		for scene in names.size():
+			_preview_scene = scene
+			_preview_level = levels[scene]
+			_show_home()
+			await _frames(8)
+			_grab("home-%s" % names[scene])
+		_preview_scene = 0
+		_preview_level = 37
 		_show_home()
-		await _frames(10)
-		_grab("home-fire")
+		await _frames(4)
 		_show_settings()
 		await _frames(3)
 		_grab("home-settings")
@@ -1521,16 +1578,6 @@ func _run_shots() -> void:
 		_show_picker(0)
 		await _frames(4)
 		_grab("home-picker")
-		_preview_scene = 3
-		_preview_level = 18
-		_show_home()
-		await _frames(10)
-		_grab("home-snow")
-		_preview_scene = 9
-		_preview_level = 7
-		_show_home()
-		await _frames(10)
-		_grab("home-galaxy")
 		print("SHOTS DONE")
 		get_tree().quit()
 		return
@@ -1549,7 +1596,6 @@ func _run_shots() -> void:
 	_show_grid(0)
 	await _frames(6)
 	_grab("twilight-grid")
-	var names: Array[String] = ["fire", "water", "sand", "snow", "rain", "forest", "autumn", "blossom", "aurora", "galaxy"]
 	for scene in CampaignScript.SCENE_COUNT:
 		var level := 36 if scene == 0 else 1
 		_start_level(scene, level, false)
