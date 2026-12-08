@@ -1,0 +1,14 @@
+# Godot cache and import sidecars
+.godot/
+*.import
+*.translation
+
+# Export secrets / build output
+export.cfg
+*.apk
+*.aab
+*.ipa
+build/
+
+# OS
+.DS_Store
