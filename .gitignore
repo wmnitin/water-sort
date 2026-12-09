@@ -1,0 +1,19 @@
+# Godot cache and import sidecars
+.godot/
+*.import
+!assets/islands/*.png.import
+*.translation
+
+# Export secrets / build output
+export.cfg
+*.apk
+*.aab
+*.ipa
+build/
+build-apk/
+android/
+
+# OS
+.DS_Store
+
+*.uid
