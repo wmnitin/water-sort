@@ -1,16 +1,18 @@
 extends Control
 class_name IslandView
-## Illustrated floating island for the home screen. Art is in assets/islands.
+## One illustrated island for the home screen. Only the current scene is loaded.
 
 const NAMES: Array[String] = [
 	"fire", "water", "sand", "snow", "rain",
 	"forest", "autumn", "blossom", "aurora", "galaxy",
 ]
+const TraceLog := preload("res://scripts/trace_log.gd")
 
 var scene_index := 0
 var bob := 0.0
 var t := 0.0
 var _tex: Texture2D
+var _path := ""
 
 
 func _ready() -> void:
@@ -26,12 +28,31 @@ func _process(delta: float) -> void:
 
 func release_texture() -> void:
 	_tex = null
+	_path = ""
 	queue_redraw()
 
 
 func show_scene(index: int) -> void:
-	scene_index = clampi(index, 0, NAMES.size() - 1)
-	_tex = load("res://assets/islands/island_%s.png" % NAMES[scene_index])
+	var next := clampi(index, 0, NAMES.size() - 1)
+	var path := "res://assets/islands/island_%s.png" % NAMES[next]
+	if _tex != null and _path == path:
+		scene_index = next
+		return
+	scene_index = next
+	# Drop the previous image before the next decode so two islands are never resident.
+	_tex = null
+	_path = ""
+	if not ResourceLoader.exists(path):
+		TraceLog.line("island missing %s" % path)
+		queue_redraw()
+		return
+	var loaded: Resource = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+	if loaded is Texture2D:
+		_tex = loaded
+		_path = path
+		TraceLog.line("island %s %sx%s" % [NAMES[next], _tex.get_width(), _tex.get_height()])
+	else:
+		TraceLog.line("island load failed %s" % path)
 	queue_redraw()
 
 
@@ -48,6 +69,8 @@ func _draw() -> void:
 	if _tex == null:
 		return
 	var tex_size := Vector2(_tex.get_width(), _tex.get_height())
+	if tex_size.x < 1.0 or tex_size.y < 1.0:
+		return
 	var fit := minf(size.x * 0.98 / tex_size.x, size.y * 0.90 / tex_size.y)
 	var drawn := tex_size * fit
 	var rect := Rect2(center.x - drawn.x * 0.5, center.y - drawn.y * 0.52 + lift, drawn.x, drawn.y)

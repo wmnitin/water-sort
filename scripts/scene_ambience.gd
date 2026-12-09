@@ -5,8 +5,8 @@ extends Node2D
 const WASH := preload("res://shaders/ambience.gdshader")
 
 var _wash: ColorRect
-var _particles: GPUParticles2D
-var _front: GPUParticles2D
+var _particles: Node2D
+var _front: Node2D
 var _dot: Texture2D
 var _streak: Texture2D
 
@@ -82,7 +82,7 @@ func _add_wash(kind: String, def: Dictionary) -> void:
 	add_child(_wash)
 
 
-func _front_field(kind: String) -> GPUParticles2D:
+func _front_field(kind: String) -> Node2D:
 	var at := Vector2(540, 900)
 	var box := Vector2(340, 240)
 	match kind:
@@ -110,12 +110,16 @@ func _front_field(kind: String) -> GPUParticles2D:
 			return null
 
 
-func _field(amount: int, life: float, direction: Vector3, spread: float, speed_min: float, speed_max: float, gravity: Vector3, scale_min: float, scale_max: float, color: Color, streak: bool, at: Vector2 = Vector2(540, 960), extents: Vector2 = Vector2(560, 980)) -> GPUParticles2D:
-	var particles := GPUParticles2D.new()
+func _field(amount: int, life: float, direction: Vector3, spread: float, speed_min: float, speed_max: float, gravity: Vector3, scale_min: float, scale_max: float, color: Color, streak: bool, at: Vector2 = Vector2(540, 960), extents: Vector2 = Vector2(560, 980)) -> Node2D:
+	# GPUParticles2D on the phone GLES driver is part of the home-screen load.
+	# The counts are small, so the CPU particle node draws the same field.
+	var particles = CPUParticles2D.new() if OS.has_feature("mobile") else GPUParticles2D.new()
 	particles.amount = amount
 	particles.lifetime = life
 	particles.preprocess = 2.0
-	particles.visibility_rect = Rect2(-200, -200, 1480, 2320)
+	# visibility_rect exists on GPUParticles2D only. CPU particles are the phone path.
+	if particles is GPUParticles2D:
+		particles.visibility_rect = Rect2(-200, -200, 1480, 2320)
 	particles.position = at
 	particles.texture = _streak_tex() if streak else _dot_tex()
 	var material := ParticleProcessMaterial.new()

@@ -6,7 +6,7 @@ Debug package for a phone such as a Samsung Galaxy S25 Ultra (arm64, Android 15/
 | --- | --- |
 | Package | `com.wmnitin.luminavials` |
 | App name | Lumina Vials |
-| Version | `0.1.0` (version code 1) |
+| Version | `0.1.1` (version code 2) |
 | ABI | `arm64-v8a` only |
 | Min / target SDK | 24 / 36 (Godot 4.7 defaults) |
 | Orientation | Portrait (`display/window/handheld/orientation`) |
@@ -54,7 +54,7 @@ The APK is never committed. `*.apk`, `build-apk/`, and the generated `android/` 
 
    ```bash
    mkdir -p build-apk
-   godot --headless --install-android-build-template --export-debug "Android" build-apk/lumina-vials-0.1.0-debug.apk
+   godot --headless --install-android-build-template --export-debug "Android" build-apk/lumina-vials-0.1.1-debug.apk
    ```
 
    `--install-android-build-template` copies Godot's Gradle project into `android/build/` (same as *Project → Install Android Build Template*). That folder is gitignored; regenerate it from the matching 4.7 templates whenever you export. The first export downloads Gradle 8.11.1 and the Android Gradle plugin dependencies.
@@ -62,14 +62,31 @@ The APK is never committed. `*.apk`, `build-apk/`, and the generated `android/` 
 6. Install on the phone (USB debugging on, or copy the APK and allow install from that source):
 
    ```bash
-   adb install -r build-apk/lumina-vials-0.1.0-debug.apk
+   adb install -r build-apk/lumina-vials-0.1.1-debug.apk
    ```
 
 Check the package before installing:
 
 ```bash
-apksigner verify --verbose build-apk/lumina-vials-0.1.0-debug.apk
-aapt dump badging build-apk/lumina-vials-0.1.0-debug.apk
+apksigner verify --verbose build-apk/lumina-vials-0.1.1-debug.apk
+aapt dump badging build-apk/lumina-vials-0.1.1-debug.apk
 ```
 
 `aapt` and `apksigner` live under `build-tools/36.1.0`.
+
+If the app closes on its own, the debug build writes `user://luminavials.log` and mirrors each line to logcat with the prefix `LUMINA`. From a Mac, with the phone connected:
+
+```bash
+adb logcat -c
+adb shell am force-stop com.wmnitin.luminavials
+adb shell am start -n com.wmnitin.luminavials/com.godot.game.GodotApp
+adb logcat -v time Godot:V libc:F DEBUG:F AndroidRuntime:E ActivityManager:I *:S
+```
+
+In another terminal, after it closes:
+
+```bash
+adb shell run-as com.wmnitin.luminavials cat files/luminavials.log
+```
+
+Godot's `user://` directory is the app's internal files dir. `run-as` works on this debug build. A Play release build is not debuggable, so use logcat for that one.

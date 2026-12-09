@@ -1,6 +1,7 @@
 # Godot cache and import sidecars
 .godot/
 *.import
+!assets/islands/*.png.import
 *.translation
 
 # Export secrets / build output

@@ -12,7 +12,9 @@ const Icons := preload("res://scripts/icon_set.gd")
 const SfxScript := preload("res://scripts/audio/procedural_sfx.gd")
 const BG := preload("res://shaders/background.gdshader")
 const FROST := preload("res://shaders/frosted_panel.gdshader")
+const FLAT := preload("res://shaders/panel_flat.gdshader")
 const RADIAL := preload("res://shaders/radial_fx.gdshader")
+const TraceLog := preload("res://scripts/trace_log.gd")
 const AmbienceScript := preload("res://scripts/scene_ambience.gd")
 const IslandScript := preload("res://scripts/island_view.gd")
 const SplashScript := preload("res://scripts/splash_fill.gd")
@@ -76,6 +78,8 @@ var _settings_layer: CanvasLayer
 var _preview_scene := -1
 var _preview_level := 1
 var _splash_id := "classic"
+var _soak_ran := false
+var _music_hold := false
 
 
 func _ready() -> void:
@@ -101,6 +105,17 @@ func _ready() -> void:
 
 func _boot() -> void:
 	_load_save()
+	var driver := ""
+	if RenderingServer.has_method("get_current_rendering_driver_name"):
+		driver = RenderingServer.get_current_rendering_driver_name()
+	TraceLog.line("boot method=%s driver=%s user=%s" % [
+		RenderingServer.get_current_rendering_method(),
+		driver,
+		OS.get_user_data_dir(),
+	])
+	# Play chrome samples the screen. Keep it hidden until a level starts,
+	# including through the splash, so that copy is not live when home loads.
+	_set_mode("home")
 	_show_splash()
 
 
@@ -178,6 +193,7 @@ func _on_system_back() -> void:
 
 
 func _start_level(scene: int, level: int, keep_moves: bool) -> void:
+	TraceLog.line("play scene=%d level=%d" % [scene, level])
 	_scene_index = scene
 	_level = level
 	if not keep_moves:
@@ -214,6 +230,7 @@ func _resume(data: Dictionary) -> void:
 
 
 func _on_tube(index: int) -> void:
+	TraceLog.line("tube %d" % index)
 	if _model.is_complete_index(index):
 		_play(_sfx.select_stream)
 		return
@@ -958,27 +975,32 @@ func _frosted(rect: Rect2, radius: float) -> ColorRect:
 
 
 func _frosted_on(parent: Node, rect: Rect2, radius: float) -> ColorRect:
-	var copy := BackBufferCopy.new()
-	copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
-	copy.z_index = 15
-	parent.add_child(copy)
+	var mobile := OS.has_feature("mobile")
+	var copy: BackBufferCopy = null
+	if not mobile:
+		copy = BackBufferCopy.new()
+		copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+		copy.z_index = 15
+		parent.add_child(copy)
 	var panel := ColorRect.new()
 	panel.position = rect.position
 	panel.size = rect.size
 	panel.z_index = 16
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var mat := ShaderMaterial.new()
-	mat.shader = FROST
+	mat.shader = FLAT if mobile else FROST
 	mat.set_shader_parameter("tint", PANEL)
 	mat.set_shader_parameter("panel_size", rect.size)
 	mat.set_shader_parameter("radius", radius)
-	mat.set_shader_parameter("light_ui", 0.0)
-	mat.set_shader_parameter("blur_mix", 0.22)
-	mat.set_shader_parameter("blur_px", 6.0)
+	if not mobile:
+		mat.set_shader_parameter("light_ui", 0.0)
+		mat.set_shader_parameter("blur_mix", 0.22)
+		mat.set_shader_parameter("blur_px", 6.0)
 	panel.material = mat
 	parent.add_child(panel)
 	if parent == self:
-		_chrome.append(copy)
+		if copy != null:
+			_chrome.append(copy)
 		_chrome.append(panel)
 	return panel
 
@@ -1192,6 +1214,7 @@ func _show_home() -> void:
 	_hide_settings()
 	_set_mode("home")
 	var focus := _focus_scene()
+	TraceLog.line("home scene=%d level=%d" % [focus.x, focus.y])
 	_apply_mood(focus.x)
 	if _home_layer:
 		_home_layer.queue_free()
@@ -1206,6 +1229,7 @@ func _show_grid(scene: int) -> void:
 
 
 func _show_picker(scene: int) -> void:
+	TraceLog.line("picker scene=%d" % scene)
 	if not CampaignScript.is_scene_unlocked(_progress, scene) and _preview_scene < 0:
 		scene = _focus_scene().x
 	_hide_settings()
@@ -1260,6 +1284,53 @@ func _build_home(layer: CanvasLayer, focus: Vector2i) -> void:
 	var start := _gloss_button(layer, Rect2((view.x - start_w) * 0.5, start_y, start_w, start_h), "START", str(mood["name"]), mood["accent"])
 	start.z_index = 8
 	start.pressed.connect(_on_continue)
+	if "--soak" in OS.get_cmdline_user_args() and not _soak_ran:
+		_soak_ran = true
+		_run_soak()
+
+
+func _run_soak() -> void:
+	var started := Time.get_ticks_msec()
+	TraceLog.line("soak begin")
+	await get_tree().create_timer(0.6).timeout
+	_start_level(0, 12, false)
+	await get_tree().create_timer(0.4).timeout
+	var pours := 0
+	var guard := 0
+	while pours < 3 and guard < 30:
+		guard += 1
+		var found := false
+		for src in _model.tubes.size():
+			for dst in _model.tubes.size():
+				if src == dst or _busy or _model.can_pour(src, dst) <= 0:
+					continue
+				_on_tube(src)
+				await get_tree().create_timer(0.15).timeout
+				_on_tube(dst)
+				while _busy:
+					await get_tree().process_frame
+				pours += 1
+				found = true
+				break
+			if found:
+				break
+		if not found:
+			break
+	TraceLog.line("soak pours=%d" % pours)
+	_on_undo()
+	await get_tree().create_timer(0.3).timeout
+	_on_hint()
+	await get_tree().create_timer(0.4).timeout
+	_show_home()
+	await get_tree().create_timer(0.5).timeout
+	_show_picker(1)
+	await get_tree().create_timer(0.5).timeout
+	_show_home()
+	var left := 65.0 - float(Time.get_ticks_msec() - started) / 1000.0
+	if left > 0.0:
+		await get_tree().create_timer(left).timeout
+	TraceLog.line("soak finished alive")
+	get_tree().quit(0)
 
 
 func _round_button(parent: Node, rect: Rect2) -> Button:
@@ -1389,6 +1460,7 @@ func _gloss_texture(width: int, height: int, base: Color) -> Texture2D:
 
 
 func _show_splash() -> void:
+	TraceLog.line("splash start")
 	if _wants_classic_splash():
 		_show_classic_splash()
 		return
@@ -1454,6 +1526,7 @@ func _build_splash(fill: float, with_mark: bool = true) -> void:
 
 
 func _finish_splash() -> void:
+	TraceLog.line("splash end")
 	if _splash_layer:
 		_splash_layer.queue_free()
 		_splash_layer = null
@@ -1612,11 +1685,21 @@ func _hide_settings() -> void:
 func _sync_music() -> void:
 	if _music_player == null:
 		return
+	if not _music_player.finished.is_connected(_replay_music):
+		_music_player.finished.connect(_replay_music)
 	if _music and not _capturing:
+		_music_hold = false
 		if not _music_player.playing:
 			_music_player.play()
 	else:
+		_music_hold = true
 		_music_player.stop()
+
+
+func _replay_music() -> void:
+	if _music_hold or not _music or _capturing or _music_player == null:
+		return
+	_music_player.play()
 
 
 func _build_picker(layer: CanvasLayer, scene: int) -> void:

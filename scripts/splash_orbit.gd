@@ -1,54 +1,28 @@
 extends "res://scripts/splash_stage.gd"
-## Launch splash. Droplets orbit, fall into glass tubes, then the home island rises.
+## Launch splash. Droplets orbit and fall into glass tubes. The island is home-only.
 
 const PaletteScript := preload("res://scripts/core/palette.gd")
 const DURATION := 1.7
 
 var allow_sound := true
 var allow_haptics := true
-var _island: Texture2D
-var _logo_panel: ColorRect
 var _chimed := {}
 var _last_haptic := false
 
 
 func _ready() -> void:
 	super._ready()
-	_island = load("res://assets/islands/island_fire.png")
-	_logo_panel = _fx_rect(Rect2(70, 430, 940, 280), 3)
+	# No SubViewport and no island texture. Both were live at the moment the
+	# phone closed: a GPU readback of the logo, then the large island upload.
 
 
 func _build_logo() -> void:
-	_logo = SubViewport.new()
-	_logo.size = Vector2i(940, 280)
-	_logo.transparent_bg = true
-	_logo.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	add_child(_logo)
-	var root := Control.new()
-	root.size = Vector2(940, 280)
-	_logo.add_child(root)
-	var title := Label.new()
-	title.text = "Lumina"
-	title.position = Vector2(0, 10)
-	title.size = Vector2(940, 200)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 150)
-	title.add_theme_color_override("font_color", Color.WHITE)
-	title.add_theme_constant_override("outline_size", 2)
-	root.add_child(title)
+	# The title is drawn with the font in _draw. A SubViewport plus get_image()
+	# reads the framebuffer back every frame and is unsafe on mobile GPUs.
+	pass
 
 
 func _apply_clock(t: float) -> void:
-	var view := get_viewport().get_visible_rect().size
-	if view.x < 2.0:
-		view = Vector2(1080, 1920)
-	_logo_panel.position = Vector2((view.x - 940.0) * 0.5, view.y * 0.16)
-	_logo_panel.size = Vector2(940, 280)
-	var sweep := lerpf(-0.25, 1.25, smoothstep(0.85, 1.35, t))
-	_mat.set_shader_parameter("mask_tex", logo_texture())
-	_mat.set_shader_parameter("sweep", sweep)
-	_mat.set_shader_parameter("fade", smoothstep(0.08, 0.38, t) * (1.0 - smoothstep(1.42, 1.68, t)))
 	_chimes(t)
 	queue_redraw()
 
@@ -105,10 +79,7 @@ func _draw() -> void:
 	var ground := view.y * 0.72
 	var center := Vector2(view.x * 0.5, view.y * 0.40)
 	var logo_fade := smoothstep(0.08, 0.4, t) * (1.0 - smoothstep(1.4, 1.68, t))
-	if _mask != null and _logo_panel and logo_fade > 0.02:
-		var glow := Rect2(_logo_panel.position.x, _logo_panel.position.y, 940, 280)
-		for offset in [Vector2(-5, 0), Vector2(5, 0), Vector2(0, -4), Vector2(0, 4)]:
-			draw_texture_rect(_mask, Rect2(glow.position + offset, glow.size), false, Color(0.35, 0.9, 0.85, 0.16 * logo_fade))
+	_title(view, logo_fade)
 	_subtitle(view, t, logo_fade)
 	for i in colors.size():
 		var tube_x := view.x * 0.5 + (float(i) - 2.5) * 130.0
@@ -122,12 +93,6 @@ func _draw() -> void:
 		_droplet(pos, colors[i], fall)
 		var fill := smoothstep(0.62 + float(i) * 0.08, 0.9 + float(i) * 0.06, t)
 		_glass_tube(Vector2(tube_x, ground), colors[i], fill, t)
-	var arrive := smoothstep(1.28, 1.7, t)
-	if _island != null and arrive > 0.01:
-		var w := lerpf(120.0, minf(view.x * 0.72, 760.0), arrive)
-		var h := w * float(_island.get_height()) / float(_island.get_width())
-		var y := lerpf(view.y * 0.92, view.y * 0.56, arrive)
-		draw_texture_rect(_island, Rect2(view.x * 0.5 - w * 0.5, y - h * 0.5, w, h), false, Color(1, 1, 1, arrive))
 
 
 func _vignette(view: Vector2) -> void:
@@ -143,6 +108,24 @@ func _bokeh(view: Vector2, t: float) -> void:
 			y += view.y
 		var a := 0.04 + 0.05 * absf(sin(t * 0.7 + float(i)))
 		draw_circle(Vector2(x, y), 8.0 + float(i % 4) * 3.0, Color(0.65, 0.8, 1.0, a))
+
+
+func _title(view: Vector2, fade: float) -> void:
+	if fade <= 0.02:
+		return
+	var font := ThemeDB.fallback_font
+	var text := "Lumina"
+	var font_size := 132
+	var width := 0.0
+	for index in text.length():
+		width += font.get_char_size(text.unicode_at(index), font_size).x
+	var x := view.x * 0.5 - width * 0.5
+	var y := view.y * 0.16 + 150.0
+	var col := Color(0.96, 0.98, 1.0, fade)
+	for index in text.length():
+		var code := text.unicode_at(index)
+		font.draw_char(get_canvas_item(), Vector2(x, y), code, font_size, col)
+		x += font.get_char_size(code, font_size).x
 
 
 func _subtitle(view: Vector2, t: float, fade: float) -> void:

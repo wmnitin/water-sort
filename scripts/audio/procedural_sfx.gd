@@ -102,11 +102,10 @@ func _pad() -> AudioStreamWAV:
 		var value := int(clampf(sample * env * 0.45, -1.0, 1.0) * 32767.0)
 		data[i * 2] = value & 255
 		data[i * 2 + 1] = (value >> 8) & 255
-	var stream := _wav(data, rate)
-	stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	stream.loop_begin = 0
-	stream.loop_end = count
-	return stream
+	# Do not set LOOP_FORWARD. On Android the mixer reads that loop from the
+	# audio callback and a bad end point kills the process. Playback is restarted
+	# from the main thread when the clip finishes.
+	return _wav(data, rate)
 
 
 func _wav(data: PackedByteArray, rate: int) -> AudioStreamWAV:
